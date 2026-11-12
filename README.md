@@ -1,47 +1,22 @@
-# SORTSHIFT: Factory Frenzy — visual prototype
+# SORTSHIFT: Factory Frenzy
 
-Phase A + B review build, 12 November 2026. Created in `C:\Users\lenovo\Desktop\SORTSHIFT-V2`. The original `SORTSHIFT` directory is untouched. The underscore-named attached workspace is not the implementation directory.
-
-## Run
+Phase C implements Level 1, **First day on the line**, in the approved V2 game shell. The factory starts with a scheduled intake, two delivery docks, and a fixed compressor. Build a line and deliver 10 brown boxes and 10 red cylinders before the 60-second simulation timer expires.
 
 ```powershell
 cd C:\Users\lenovo\Desktop\SORTSHIFT-V2
-npm install
 npm run dev
 ```
 
-Open http://127.0.0.1:5178/. Dependencies are already present on this machine. For a production build: `npm run build`; serve it with `npm run preview -- --host 127.0.0.1 --port 4178`.
+Open [the local game](http://127.0.0.1:5178/). Run `npm ci` first if dependencies are absent.
 
-## Review scope
+- Choose Inspect, Conveyor, Sorter, Remove, Sprayer or Stamper with **1–6**. Click a tile to apply the tool. Drag with Conveyor or Remove to edit multiple tiles.
+- Press **R** to turn the placement direction clockwise. Press **Esc** to inspect. Tab to the floor, use arrow keys to move, and Enter to apply the current tool.
+- **Ctrl+Z** undoes a build action. **Ctrl+Y** or **Ctrl+Shift+Z** redoes it. Reset Layout clears the floor and can be undone.
+- Inspect a sorter to select red cylinders, any red cargo, or any cylinder. The selected cargo turns right. Other cargo goes straight. The sprayer paints red and the stamper makes cylinders.
+- Clock in to start. Pause freezes cargo and simulation time. Replan or Retry resets time and cargo and keeps the layout. Construction is available in planning. The shift ends on contract completion, timeout, or when all scheduled cargo has resolved without meeting both targets.
 
-The prototype includes original layered SVG machinery and props, an 8-by-8 factory floor, a responsive HUD, roller conveyors and a connected corner, a two-fan compressor, staged animated cargo, contract presentation, machine inspection, belt/sorter placement, rotation, removal, protected fixed equipment, grid toggle, speed and pause controls, optional interface sound, keyboard navigation and reduced-motion support.
+The original fixed-step engine drives the rendered packages and dock counters. V2 adds a shift controller for construction history, lifecycle, and simulation time. The sorter admits cargo through its rear inlet. The original engine and tests were audited against the copy in the visual checkpoint. The V2 engine's sorter inlet rule is the only core change.
 
-**This is not yet the playable simulation.** The package loop is staged and follows the showcase layout. Editing pauses and clears the staged loop; Reset layout restores it. Contract targets are static, not fabricated live results. Sprayers, stampers, timers, scoring and victory are intentionally not integrated. Campaign, shop, advertising and SDK work are excluded. Visual approval is the next gate.
+`npm test` runs 25 automated tests across the engine and shift controller. `npm run build` creates the production game in `dist`. To reproduce the browser interaction checks, run `npm run preview -- --host 127.0.0.1 --port 4178` and then `node tests/browser-qa.mjs` in a separate terminal with Playwright and Chrome available. Screenshots and the browser report are under `screenshots/phase-c-*`.
 
-### Controls
-
-- 1: inspect. 2: conveyor. 3: sorter. 4: remove.
-- Click a tile to use the selected tool. Drag to place/remove multiple tiles.
-- R: rotate the next piece. Escape: inspect.
-- Space on the page: pause/resume. Focused buttons retain normal Space behavior.
-- Tab to the floor, arrow keys to move among tiles, Enter to use the selected tool.
-- Reset layout: restores the showcase arrangement and staged package preview.
-
-Desktop uses a bounded viewport layout. Phones/tablets stack the full floor, tools, then contract panels; scrolling is intentional. SVG tiles remain small on narrow phones; touch zoom / enlarged editing is deferred to gameplay integration.
-
-## Files
-
-- `assets/factory-sprites.svg`: original reusable vector assets; no external artwork or fonts.
-- `src/main.js`: presentation-only scene, staged animation and layout editing.
-- `src/style.css`: responsive game shell.
-- `src/core/`: byte-identical copy of the original pure TypeScript engine, unused by the visual prototype.
-- `tests/*.test.ts`: byte-identical original simulation tests.
-- `tests/browser-qa.mjs`: Chrome visual/interaction QA. Uses the bundled Playwright runtime on this machine.
-- `screenshots/`: actual browser captures and machine-readable QA output.
-- `docs/AUDIT-AND-DIRECTION.md`: findings, visual brief and next-phase integration boundaries.
-
-## Validation
-
-`npm test`: 20 tests across 3 files. The original Level 1 solution delivers all 20 packages with zero errors in 37.17 seconds. `npm run build` compiles the copied core/tests and builds the prototype; it does not claim simulation integration.
-
-`node tests/browser-qa.mjs` checks multiple viewports and controls against the local development server. Browser QA uses an installed Chrome. No network assets are required to run the game. See `screenshots/browser-checks.json` for the captured checks and `screenshots/source-integrity.json` for original/copied file hashes.
+Layouts and history are local to the current page session. Small screens can scroll to the controls and panels. Phase C browser gameplay was verified at 1440×1000, 1366×768 and 1024×768.

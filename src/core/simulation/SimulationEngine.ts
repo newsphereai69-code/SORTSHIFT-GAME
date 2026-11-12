@@ -299,9 +299,9 @@ export class SimulationEngine {
       return !this.isTileOccupiedByPackage(nextCoord, ignorePackageId);
     }
 
-    // Sorters accept incoming packages
+    // Sorters take cargo through the rear inlet.
     if (tile.type === TileType.SORTER) {
-      return !this.isTileOccupiedByPackage(nextCoord, ignorePackageId);
+      return this.sorters.get(this.grid.getKey(nextCoord))?.forwardDirection === comingFromDir && !this.isTileOccupiedByPackage(nextCoord, ignorePackageId);
     }
 
     // Sprayers and Stampers accept incoming packages if available

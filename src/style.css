@@ -15,3 +15,21 @@
 @media(max-width:800px){.tool-dock{position:relative;bottom:auto}.preview-note{line-height:1.7}.scene-holder{flex:none}#scene{height:auto}footer{margin-top:3px}.inspect-title span{line-height:1.5;display:block}.app{padding-bottom:4px}}
 @media(max-width:800px){main{display:flex;flex-direction:column;gap:16px}.level-heading{order:0;margin-bottom:0}.workspace{display:contents}.factory{order:1}.tool-dock{order:2;margin:0}aside{order:3}footer{order:4;width:100%;margin:0}.scene-top{flex-shrink:0}}
 @media(min-width:801px) and (max-height:850px){.contract-note{display:none}.preview-note{font-size:9px}.preview-note p{font-size:9px}}
+/* Phase C controls retain the existing tool dock and contract styling. */
+[hidden]{display:none!important}
+#shift-time{display:inline!important;font-variant-numeric:tabular-nums;color:#f4ce90;min-width:2.7em;text-align:right}
+.contract-track span{width:0;transition:width .18s ease}
+.contract-stats{display:flex;justify-content:space-between;gap:6px;margin-top:13px;padding-top:9px;border-top:1px solid #70827855;color:#bccfc4;font-size:10px}
+#sorter-options{display:grid;gap:5px;margin-top:8px;font-size:10px;color:#bed0c7}
+#sorter-filter{width:100%;border:1px solid #587a70;border-radius:5px;background:#223c38;color:#e8edda;padding:5px}
+.history{display:flex;gap:4px}.history button{border:1px solid #617f73;border-radius:5px;font-size:17px;padding:2px 8px;color:#ecce95}
+button:disabled{opacity:.38;cursor:not-allowed}
+#replan{font-size:11px;color:#e8d8b3}
+@media(min-width:801px){.tool-dock{gap:8px}.tools{gap:3px}.tool{min-width:65px;padding-inline:8px}.tool-label{min-width:115px}.transport{gap:7px}}
+@media(min-width:801px) and (max-width:1199px){.tool-label{display:none}.tool{min-width:56px}.tool-dock{padding-inline:9px}}
+@media(max-width:800px){.tools{flex-wrap:wrap}.tool-dock{gap:8px}.history{margin-left:auto}}
+@media(min-width:801px) and (max-height:850px){
+ .contract>h2{margin-top:8px}.contract-item{padding-top:9px}.contract-stats{margin-top:10px;padding-top:7px}
+ .inspect-title svg{height:35px}.inspect-title{margin:4px 0}.route-chips{margin-top:5px}
+ #sorter-options{margin-top:6px}
+}

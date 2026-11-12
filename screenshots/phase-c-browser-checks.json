@@ -1,0 +1,12 @@
+{
+  "url": "http://127.0.0.1:4178/",
+  "errors": [],
+  "checks": [
+    "Placement, protected equipment, removal, undo, redo",
+    "Blocked warning, pause, resume, timeout and retry",
+    "Live cargo screenshot and viewport fit at 1440×1000",
+    "Live cargo screenshot and viewport fit at 1366×768",
+    "Live cargo screenshot and viewport fit at 1024×768",
+    "Built a working route with both processors, won 10 + 10, retried and reset"
+  ]
+}

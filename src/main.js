@@ -1,5 +1,7 @@
+import { Shift } from './shift';
+import { getNeighborCoord } from './core/types';
+
 const $ = (s) => document.querySelector(s);
-const NS = 'http://www.w3.org/2000/svg';
 const response = await fetch(new URL('../assets/factory-sprites.svg', import.meta.url));
 if (!response.ok) throw new Error('Factory artwork could not load');
 $('#sprite-library').innerHTML = await response.text();
@@ -7,19 +9,15 @@ $('#sprite-library').style.cssText = 'position:absolute;width:0;height:0;overflo
 const scene = $('#scene');
 const OX=176, OY=110, W=76, H=66;
 const dirs=['↑','→','↓','←'];
-let tool='inspect', direction=1, running=!matchMedia('(prefers-reduced-motion: reduce)').matches, speed=1, time=4.5, edited=false, sound=false, toastTimer, dragging=false, lastCell='', focusedCell=0;
-let tiles = new Map();
-const key=(x,y)=>`${x},${y}`;
-const original=()=> {
- const map=new Map();
- map.set('1,1',{type:'chute',fixed:true});map.set('2,1',{type:'sorter',dir:1});
- for(let x=3;x<=5;x++)map.set(key(x,1),{type:'belt',dir:1});
- for(let y=2;y<=5;y++)map.set(key(2,y),{type:'belt',dir:2});
- for(let x=2;x<=5;x++)map.set(key(x,6),{type:'belt',dir:1});
- map.set('6,1',{type:'dock-a',fixed:true});map.set('6,6',{type:'dock-b',fixed:true});
- for(let y=3;y<=4;y++)for(let x=3;x<=4;x++)map.set(key(x,y),{type:'compressor',fixed:true});
- return map;
-};
+const shift = new Shift();
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const effects = [];
+const previousPositions = new Map();
+const key = (x, y) => `${x},${y}`;
+let tiles = shift.tiles;
+let tool = 'inspect', direction = 1, speed = 1, sound = false, toastTimer;
+let dragging = false, lastCell = '', focusedCell = 0, selection = [1, 1];
+
 const use=(id,x,y,w=76,h=86,extra='')=>`<use href="#${id}" x="${x}" y="${y}" width="${w}" height="${h}" ${extra}/>`;
 function backdrop(){
  return `<defs><clipPath id="floor-clip"><rect x="${OX}" y="${OY}" width="608" height="528" rx="3"/></clipPath></defs>
@@ -54,74 +52,365 @@ function draw(){
  html+='<g id="machinery">';
  for(const [k,t] of tiles){const [x,y]=k.split(',').map(Number), px=OX+x*W,py=OY+y*H;
   if(t.type==='belt'){
- const above=tiles.get(key(x,y-1));
- if(t.dir===1&&above?.type==='belt'&&above.dir===2)html+=`<g transform="translate(${px} ${py})"><path d="M38 -2v15q0 20 20 20h18" fill="none" stroke="#263e3b" stroke-width="54"/><path d="M38 -2v15q0 20 20 20h18" fill="none" stroke="#b3bea0" stroke-width="47"/><path d="M38 -2v15q0 20 20 20h18" fill="none" stroke="#243b36" stroke-width="39"/><path d="M20 5h36m-35 9 35-2m-30 16 30-9m-20 22 25-17m-10 27 16-25m2 25V15" fill="none" stroke="#83947d" stroke-width="4"/><path d="M58 28l6 5-6 5" stroke="#d8d0a2" stroke-width="2" fill="none"/></g>`;
- else html+=belt(px,py,t.dir);
+    const incoming = [0, 1, 2, 3].filter(dir => {
+      const neighbor = getNeighborCoord({ x, y }, (dir + 2) % 4);
+      return outputs(tiles.get(key(neighbor.x, neighbor.y))).includes(dir);
+    });
+    const turn = incoming.find(dir => dir % 2 !== t.dir % 2);
+    if (turn !== undefined && !incoming.includes(t.dir)) {
+      const mirror = turn === (t.dir + 1) % 4 ? 1 : -1;
+      html += `<g transform="translate(${px+38} ${py+33}) scale(1 .868) rotate(${(t.dir-1)*90}) scale(1 ${mirror}) translate(-38 -38) translate(0 5)"><path d="M38 -2v15q0 20 20 20h18" fill="none" stroke="#263e3b" stroke-width="54"/><path d="M38 -2v15q0 20 20 20h18" fill="none" stroke="#b3bea0" stroke-width="47"/><path d="M38 -2v15q0 20 20 20h18" fill="none" stroke="#243b36" stroke-width="39"/><path d="M20 5h36m-35 9 35-2m-30 16 30-9m-20 22 25-17m-10 27 16-25m2 25V15" fill="none" stroke="#83947d" stroke-width="4"/><path d="M58 28l6 5-6 5" stroke="#d8d0a2" stroke-width="2" fill="none"/></g>`;
+    } else html += belt(px, py, t.dir);
  }
  }
  html+=use('compressor',OX+3*W,OY+3*H-20,152,154);
  for(const [k,t] of tiles){const [x,y]=k.split(',').map(Number), px=OX+x*W,py=OY+y*H;
   if(t.type==='belt'||t.type==='compressor')continue;
-  if(t.type==='sorter')html+=`<g transform="translate(${px+38} ${py+33}) rotate(${(t.dir-1)*90}) translate(-38 -43)">${use('sorter',0,0,76,86)}</g>`;
+  if (t.dir !== undefined) html += machine(t.type === 'sorter' ? 'sorter-body' : t.type, px, py, t.dir);
   else html+=use(t.type,px,py-30,76,100);
  }
  html+='</g>';
  html+=`<g font-family="Arial" text-anchor="middle" font-weight="700" font-size="8" letter-spacing="1"><g><rect x="${OX+W-5}" y="${OY+H-52}" width="86" height="17" rx="4" fill="#2b453b"/><text x="${OX+W+38}" y="${OY+H-40}" fill="#e9c68a">MIXED INTAKE</text></g><g><rect x="${OX+6*W-6}" y="${OY+H-52}" width="88" height="17" rx="4" fill="#2b453b"/><text x="${OX+6*W+38}" y="${OY+H-40}" fill="#b6d6b2">CRATES / A</text></g><g><rect x="${OX+6*W-6}" y="${OY+6*H-52}" width="88" height="17" rx="4" fill="#2b453b"/><text x="${OX+6*W+38}" y="${OY+6*H-40}" fill="#efb49a">CYLINDERS / B</text></g></g>`;
  html+='<g id="motion"></g><g id="hover-ghost" pointer-events="none"></g><g id="interactions" role="group" aria-label="Factory tiles. Use arrow keys to navigate and Enter to use the selected tool.">';
  for(let y=0;y<8;y++)for(let x=0;x<8;x++)html+=`<rect class="hit-tile" data-x="${x}" data-y="${y}" x="${OX+x*W+2}" y="${OY+y*H+2}" width="72" height="62" rx="3" role="button" tabindex="${y*8+x===focusedCell?0:-1}" aria-label="Tile ${x+1}, ${y+1}: ${tiles.get(key(x,y))?.type||'empty'}"/>`;
- html+='</g>';scene.innerHTML=html;scene.classList.toggle('is-paused',!running);drawMotion();
-}
-function atPath(points,dist){
- for(let i=1;i<points.length;i++){const a=points[i-1],b=points[i],length=Math.hypot(b[0]-a[0],b[1]-a[1]);if(dist<=length){const p=dist/length;return[a[0]+(b[0]-a[0])*p,a[1]+(b[1]-a[1])*p];}dist-=length;}
- return points.at(-1);
-}
-function drawMotion(){
- const layer=$('#motion');if(!layer)return;if(edited){layer.innerHTML='';return;}
- let html='';
- const source=[OX+1.5*W,OY+1.5*H],sort=[OX+2.5*W,OY+1.5*H];
- for(let i=0;i<9;i++){
-  const red=i%2===1, age=((time-i*1.6)%15+15)%15;
-  const points=red?[source,sort,[sort[0],OY+6.5*H],[OX+6.5*W,OY+6.5*H]]:[source,[OX+6.5*W,source[1]]];
-  const length=red?W+5*H+4*W:5*W,dist=age*86;
-  if(dist>length)continue;
-  const [px,py]=atPath(points,dist),fade=Math.min(1,dist/22,(length-dist)/22);
-  html+=use(red?'cylinder':'crate',px-23,py-36,46,46,`opacity="${Math.max(0,fade)}"`);
- }
- // Bright guide marks move with the rollers; only the staged route is animated.
- const phase=(time*20)%26;
- for(const[k,t]of tiles){if(t.type!=='belt')continue;const[x,y]=k.split(',').map(Number),cx=OX+x*W+38,cy=OY+y*H+33;
- html+=`<g opacity=".16" transform="translate(${cx} ${cy}) rotate(${(t.dir-1)*90})"><path d="M${phase-25} -18v6m0 24v6" stroke="#f5d29a" stroke-width="2"/></g>`;
- }
- layer.innerHTML=html;
+ html+='</g>';scene.innerHTML=html;scene.classList.toggle('is-paused',shift.state !== 'running' || reducedMotion.matches);drawMotion();
 }
 function toast(message){$('#toast').textContent=message;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2600);}
 let audio;
 function clickSound(){if(!sound)return;audio??=new AudioContext();audio.resume();const osc=audio.createOscillator(),gain=audio.createGain();osc.type='sine';osc.frequency.setValueAtTime(440,audio.currentTime);osc.frequency.exponentialRampToValueAtTime(220,audio.currentTime+.07);gain.gain.setValueAtTime(.035,audio.currentTime);gain.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.08);osc.connect(gain);gain.connect(audio.destination);osc.start();osc.stop(audio.currentTime+.09);}
-const toolNames={inspect:'Select & inspect',belt:'Conveyor · click or drag',sorter:'Smart sorter · click to place',erase:'Remove a player-built piece'};
-function selectTool(value){tool=value;document.querySelectorAll('[data-tool]').forEach(b=>{const selected=b.dataset.tool===tool;b.classList.toggle('active',selected);b.setAttribute('aria-pressed',String(selected));});$('#tool-description').textContent=toolNames[tool];$('#hint').textContent=tool==='inspect'?'Click any machine to learn what it does. Use the toolbar to try a layout.':tool==='erase'?'Click a conveyor or sorter to remove it. Intake, docks and utilities stay fixed.':`Click an empty tile to place a ${tool==='belt'?'conveyor':'sorter'}. Current direction: ${dirs[direction]}. Press R to rotate.`;$('#hover-ghost').innerHTML='';clickSound();}
-const details={sorter:['Smart sorter','THE LITTLE DECISION MAKER','Brown crates go straight. Red cylinders take the right-hand exit.','sorter'],belt:['Roller conveyor','A LITTLE FORWARD MOMENTUM','Steel rollers carry cargo one tile at a time. Rotate your next piece to change its direction.','belt-icon'],chute:['Mixed intake','WHERE EVERY JOURNEY BEGINS','The Level 1 manifest alternates brown crates and red cylinders. One intake feeds the whole floor.','chute'],'dock-a':['Delivery Dock A','A HOME FOR BROWN CRATES','This delivery bay accepts brown crates. The Level 1 contract calls for ten correctly routed crates.','dock-a'],'dock-b':['Delivery Dock B','RED CYLINDERS, RIGHT THIS WAY','This delivery bay accepts red cylinders. The Level 1 contract calls for ten correctly routed cylinders.','dock-b'],compressor:['Air compressor','THE HEART OF THE WORKSHOP','A fixed utility occupies four floor tiles. Route your conveyors around this little powerhouse.','compressor'],empty:['Open floor','ROOM FOR A GOOD IDEA','Select Conveyor or Sorter to place a piece here. All 64 tiles stay visible at every screen size.','belt-icon']};
-function inspect(x,y){const t=tiles.get(key(x,y)),d=details[t?.type||'empty'];$('#inspect-title').textContent=d[0];$('#inspect-tag').textContent=d[1];$('#inspect-description').textContent=d[2];$('#inspect-icon').innerHTML=`<use href="#${d[3]}"/>`;$('#inspect-routes').innerHTML=t?.type==='sorter'?`<span>□ Straight ${dirs[t.dir]}</span><span>● Divert ${dirs[(t.dir+1)%4]}</span>`:t?.type==='belt'?`<span>Direction ${dirs[t.dir]}</span><span>Tile ${x+1}, ${y+1}</span>`:`<span>${t?.fixed?'Fixed equipment':'Buildable floor'}</span>`;}
-function syncTransport(){ $('#play-icon').textContent=running?'Ⅱ':'▶';$('#play-label').textContent=running?'Pause preview':'Play preview';$('#mode-label').textContent=edited?'Layout editing':running?'Preview running':'Preview paused';scene.classList.toggle('is-paused',!running); }
-function act(x,y){const k=key(x,y),current=tiles.get(k);if(tool==='inspect'){inspect(x,y);clickSound();return;}if(current?.fixed){toast('Fixed equipment — build your route around it.');return;}
- if(tool==='erase'){if(!current)return;tiles.delete(k);}else{if(current?.type===tool&&current.dir===direction)return;tiles.set(k,{type:tool,dir:direction});}
- const firstEdit=!edited;edited=true;running=false;syncTransport();draw();inspect(x,y);clickSound();if(firstEdit)toast('Layout editing · Reset layout to restore the motion preview.');
+
+function outputs(tile) {
+  if (tile?.type === 'chute') return [shift.level.chute.direction];
+  if (tile?.type === 'sorter') return [tile.dir, (tile.dir + 1) % 4];
+  return tile?.dir === undefined ? [] : [tile.dir];
 }
-scene.addEventListener('pointerdown',e=>{const tile=e.target.closest('.hit-tile');if(!tile)return;e.preventDefault();dragging=true;lastCell=key(tile.dataset.x,tile.dataset.y);act(+tile.dataset.x,+tile.dataset.y);});
-scene.addEventListener('pointermove',e=>{const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('.hit-tile');if(!hit){$('#hover-ghost').innerHTML='';return;}const x=+hit.dataset.x,y=+hit.dataset.y,k=key(x,y);if(dragging&&tool!=='inspect'&&lastCell!==k){lastCell=k;act(x,y);return;}if((tool==='belt'||tool==='sorter')&&!tiles.get(k)?.fixed){$('#hover-ghost').innerHTML=`<g opacity=".55">${tool==='belt'?belt(OX+x*W,OY+y*H,direction):use('sorter',OX+x*W,OY+y*H-10,76,86)}</g>`;}else $('#hover-ghost').innerHTML='';});
-scene.addEventListener('pointerleave',()=>{$('#hover-ghost').innerHTML='';});
-window.addEventListener('pointerup',()=>{dragging=false;lastCell='';});window.addEventListener('pointercancel',()=>{dragging=false;});window.addEventListener('blur',()=>{dragging=false;});
-scene.addEventListener('keydown',e=>{const hit=e.target.closest('.hit-tile');if(!hit)return;let x=+hit.dataset.x,y=+hit.dataset.y;if(e.key==='Enter'){e.preventDefault();act(x,y);scene.querySelector(`[data-x="${x}"][data-y="${y}"]`).focus();}else if(e.key.startsWith('Arrow')){e.preventDefault();if(e.key==='ArrowRight')x=Math.min(7,x+1);if(e.key==='ArrowLeft')x=Math.max(0,x-1);if(e.key==='ArrowDown')y=Math.min(7,y+1);if(e.key==='ArrowUp')y=Math.max(0,y-1);focusedCell=y*8+x;scene.querySelectorAll('.hit-tile').forEach(t=>t.setAttribute('tabindex','-1'));const next=scene.querySelector(`[data-x="${x}"][data-y="${y}"]`);next.setAttribute('tabindex','0');next.focus();}});
-function rotate(){direction=(direction+1)%4;$('#direction').textContent=dirs[direction];$('#direction').parentElement.setAttribute('aria-label',`Rotate placement. Current direction ${['north','east','south','west'][direction]}`);selectTool(tool);toast(`Placement direction: ${['North','East','South','West'][direction]} ${dirs[direction]}`);}
-function togglePlay(){if(edited){toast('Reset layout first — this preview follows the showcase route.');return;}running=!running;syncTransport();clickSound();}
-$('#rotate').onclick=rotate;$('#play').onclick=togglePlay;
-$('#speed').onclick=()=>{speed=speed===1?2:1;$('#speed').textContent=`${speed}×`;$('#speed').setAttribute('aria-label',`Preview speed ${speed} times`);clickSound();};
-$('#reset').onclick=()=>{tiles=original();edited=false;time=4.5;running=!matchMedia('(prefers-reduced-motion: reduce)').matches;draw();syncTransport();inspect(2,1);toast('Showcase layout restored.');};
-$('#grid-toggle').onclick=()=>{const hidden=scene.classList.toggle('grid-hidden');$('#grid-toggle').setAttribute('aria-pressed',String(!hidden));$('#grid-toggle span').textContent=hidden?'Grid off':'Grid on';};
-$('#sound').onclick=()=>{sound=!sound;$('#sound').textContent=sound?'♫':'♪';$('#sound').setAttribute('aria-label',sound?'Disable sound':'Enable sound');$('#sound').setAttribute('aria-pressed',String(sound));clickSound();toast(sound?'Interface sounds on':'Interface sounds off');};
-const help=$('#help-dialog');$('#help').onclick=()=>help.showModal();$('#close-help').onclick=()=>help.close();$('#got-it').onclick=()=>help.close();
-for(const b of document.querySelectorAll('[data-tool]'))b.onclick=()=>selectTool(b.dataset.tool);
-window.addEventListener('keydown',e=>{if(help.open)return;if(e.ctrlKey||e.metaKey||e.altKey)return;if(e.key==='Escape')selectTool('inspect');if(e.key.toLowerCase()==='r')rotate();if(['1','2','3','4'].includes(e.key))selectTool(['inspect','belt','sorter','erase'][+e.key-1]);if(e.code==='Space'&&e.target===document.body){e.preventDefault();togglePlay();}});
-tiles=original();draw();syncTransport();let previous=performance.now();
-function frame(now){const dt=Math.min(.05,(now-previous)/1000);previous=now;if(running&&!document.hidden){time+=dt*speed;drawMotion();}requestAnimationFrame(frame);}requestAnimationFrame(frame);
 
+function machine(type, x, y, dir) {
+  return `<g transform="translate(${x+38} ${y+33}) rotate(${(dir-1)*90}) translate(-38 -43)">${use(type,0,0,76,86)}</g>`;
+}
 
+function position(pkg) {
+  const { currentCoord: from, targetCoord: to, progress } = pkg;
+  return [from.x + (to.x - from.x) * progress, from.y + (to.y - from.y) * progress];
+}
+
+shift.engine.subscribe(({ type, data, package: pkg }) => {
+  const coord = data?.dockCoord ?? data?.coord ?? data?.from;
+  if (!coord) return;
+  const sorter = type === 'PACKAGE_MOVED' && shift.engine.sorters.get(key(coord.x, coord.y));
+  if (sorter && sorter.matchesFilter(pkg)) {
+    effects.push({ kind: 'divert', coord, start: shift.engine.simulationTime });
+  }
+  const kind = {
+    PACKAGE_DELIVERED: 'accepted', PACKAGE_REJECTED: 'rejected', MACHINE_PROCESSED: 'processed',
+  }[type];
+  if (kind) effects.push({ kind, coord, start: shift.engine.simulationTime });
+});
+
+function drawMotion() {
+  const layer = $('#motion');
+  const { engine } = shift;
+  const tickTime = engine.simulationTime;
+  let html = '';
+  const active = [...engine.packages.values()].filter(pkg => pkg.state !== 'DELIVERED' && pkg.state !== 'REJECTED');
+  for (const pkg of active) {
+    const [x, y] = position(pkg);
+    const [oldX, oldY] = previousPositions.get(pkg.id) ?? [x, y];
+    const alpha = shift.interpolation;
+    const px = OX + (oldX + (x - oldX) * alpha + .5) * W;
+    const py = OY + (oldY + (y - oldY) * alpha + .5) * H;
+    const sprite = pkg.shape === 'CYLINDER'
+      ? (pkg.color === 'RED' ? 'cylinder' : 'brown-cylinder')
+      : (pkg.color === 'RED' ? 'red-crate' : 'crate');
+    html += use(sprite, px - 23, py - 36, 46, 46);
+    if (pkg.isBlocked) html += warning(pkg.targetCoord);
+  }
+  for (const [k, blocked] of engine.chuteBlockedMap) {
+    if (blocked) html += warning(engine.grid.parseKey(k));
+  }
+  for (const unit of engine.machines.values()) {
+    if (unit.state === 'WAITING_FOR_OUTPUT') html += warning(unit.coord);
+    if (unit.state !== 'PROCESSING') continue;
+    const progress = unit.elapsedProcessingTime / unit.processingDuration;
+    const x = OX + (unit.coord.x + .5) * W, y = OY + (unit.coord.y + .5) * H;
+    const press = reducedMotion.matches ? 3 : 11 * Math.sin(Math.PI * progress);
+    html += unit.kind === 'STAMPER'
+      ? `<g transform="translate(${x} ${y}) rotate(${(unit.direction-1)*90}) translate(0 ${-16+press})"><path d="M-6-10h12v10H-6z" fill="url(#steel)"/><rect x="-17" width="34" height="8" rx="3" fill="url(#cream)" stroke="#513e2a"/></g>`
+      : `<g transform="translate(${x} ${y}) rotate(${(unit.direction-1)*90}) translate(0 -12)" fill="#ef8878" opacity=".8"><circle cx="-10" cy="${press}" r="2"/><circle cy="${press+5}" r="3"/><circle cx="9" cy="${press+2}" r="2"/></g>`;
+  }
+  if (!reducedMotion.matches && shift.state !== 'planning') {
+    for (const pkg of active) {
+      if (pkg.state !== 'MOVING') continue;
+      const from = pkg.currentCoord;
+      const beltTile = tiles.get(key(from.x, from.y));
+      if (beltTile?.type !== 'belt') continue;
+      const phase = (tickTime * 105) % 26;
+      html += `<path transform="translate(${OX+(from.x+.5)*W} ${OY+(from.y+.5)*H}) rotate(${(beltTile.dir-1)*90})" d="M${phase-13} -18v7m0 22v7" stroke="#f5d29a" stroke-width="2" opacity=".55"/>`;
+    }
+  }
+  while (effects.length && tickTime - effects[0].start > .65) effects.shift();
+  for (const sorter of engine.sorters.values()) {
+    const { x, y } = sorter.coord;
+    const latest = effects.findLast(effect => effect.kind === 'divert' && effect.coord.x === x && effect.coord.y === y);
+    const age = latest ? tickTime - latest.start : 1;
+    const swing = latest && !reducedMotion.matches ? 34 * Math.sin(Math.PI * Math.min(1, age / .48)) : 0;
+    const cx = OX + (x + .5) * W, cy = OY + (y + .5) * H;
+    html += `<g transform="translate(${cx} ${cy}) rotate(${(sorter.forwardDirection-1)*90}) translate(-38 -43) rotate(${swing} 20 33)"><path d="M21 34l24 19" stroke="#cf9d4c" stroke-width="8" stroke-linecap="round"/><path d="M21 32l24 19" stroke="#f4d889" stroke-width="3" stroke-linecap="round"/></g>`;
+  }
+  for (const effect of effects) {
+    const x = OX + (effect.coord.x + .5) * W, y = OY + (effect.coord.y + .5) * H;
+    const age = tickTime - effect.start;
+    if (effect.kind !== 'divert') {
+      const mark = { accepted: '+1', rejected: '×', processed: '✦' }[effect.kind];
+      const color = effect.kind === 'rejected' ? '#ff9984' : '#d5f4ae';
+      html += `<text x="${x}" y="${y-33-(reducedMotion.matches ? 0 : age*15)}" opacity="${1-age/.72}" text-anchor="middle" font-size="20" font-weight="bold" fill="${color}" stroke="#213b37" stroke-width="3" paint-order="stroke">${mark}</text>`;
+    }
+  }
+  layer.innerHTML = html;
+}
+
+function warning({x, y}) {
+  return `<g transform="translate(${OX+x*W+59} ${OY+y*H+13})"><circle r="8" fill="#833e30" stroke="#ffb484"/><text y="4" text-anchor="middle" font-size="12" font-weight="bold" fill="#fff2cf">!</text></g>`;
+}
+
+const toolNames = { inspect:'Select & inspect', belt:'Place a conveyor', sorter:'Place a sorter', sprayer:'Paint cargo red', stamper:'Stamp cargo into cylinders', erase:'Remove a piece' };
+const details = {
+  chute: ['Mixed intake', 'Scheduled cargo', 'Feeds brown crates and red cylinders into the line.', 'chute'],
+  'dock-a': ['Delivery Dock A', 'Brown crates', 'Accepts brown boxes. Other cargo is rejected.', 'dock-a'],
+  'dock-b': ['Delivery Dock B', 'Red cylinders', 'Accepts red cylinders. Other cargo is rejected.', 'dock-b'],
+  compressor: ['Air compressor', 'Fixed equipment', 'Build around these four tiles.', 'compressor'],
+  belt: ['Roller conveyor', 'Transport', 'Carries cargo in the marked direction. Accepts feed from behind and either side.', 'belt-icon'],
+  sorter: ['Smart sorter', 'Routing', 'Cargo enters from behind. Matching cargo turns right, and other cargo goes straight.', 'sorter'],
+  sprayer: ['Color sprayer', 'Processing', 'Paints cargo red while preserving its shape.', 'sprayer'],
+  stamper: ['Hydraulic stamper', 'Processing', 'Shapes cargo into a cylinder while preserving its color.', 'stamper'],
+  empty: ['Open floor', 'Buildable tile', 'Select a tool to place a piece here.', 'belt-icon'],
+};
+
+function inspect(x, y) {
+  selection = [x, y];
+  const t = tiles.get(key(x, y));
+  const [title, tag, desc, icon] = details[t?.type ?? 'empty'];
+  $('#inspect-title').textContent = title;
+  $('#inspect-tag').textContent = tag;
+  $('#inspect-description').textContent = desc;
+  $('#inspect-icon use').setAttribute('href', '#' + icon);
+  const routes = [];
+  if (t?.type === 'chute') routes.push('Output →');
+  if (t?.type === 'sorter') routes.push('Inlet ' + dirs[t.dir], 'Straight ' + dirs[t.dir], 'Divert ' + dirs[(t.dir + 1) % 4]);
+  if (['belt','sprayer','stamper'].includes(t?.type)) routes.push('Rear / side in', 'Output ' + dirs[t.dir]);
+  if (t?.type.startsWith('dock')) routes.push('Any side in');
+  $('#inspect-routes').innerHTML = routes.map(route => `<span>${route}</span>`).join('');
+  $('#sorter-options').hidden = t?.type !== 'sorter';
+  $('#sorter-filter').value = t?.filter ?? 'both';
+  $('#sorter-filter').disabled = shift.state !== 'planning';
+}
+
+function selectTool(value) {
+  tool = value;
+  for (const button of document.querySelectorAll('[data-tool]')) {
+    const active = button.dataset.tool === tool;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  }
+  $('#tool-description').textContent = toolNames[tool];
+  $('#hover-ghost').innerHTML = '';
+}
+
+function refreshLayout() {
+  tiles = shift.tiles;
+  draw();
+  inspect(...selection);
+  syncControls();
+}
+
+function act(x, y) {
+  if (tool === 'inspect') { inspect(x, y); return; }
+  if (shift.state !== 'planning') { toast('Construction opens between shifts.'); return; }
+  if (tiles.get(key(x, y))?.fixed) { toast('Fixed equipment. Choose an open tile.'); return; }
+  const piece = tool === 'erase' ? undefined : { type: tool, dir: direction, filter: tool === 'sorter' ? 'both' : undefined };
+  if (!shift.edit({ x, y }, piece)) return;
+  selection = [x, y];
+  refreshLayout();
+  clickSound();
+}
+
+function ghost(tile) {
+  const layer = $('#hover-ghost');
+  if (!tile || tool === 'inspect') { layer.innerHTML = ''; return; }
+  const x = +tile.dataset.x, y = +tile.dataset.y;
+  const existing = tiles.get(key(x, y));
+  const valid = shift.state === 'planning' && !existing?.fixed && (tool !== 'erase' || existing);
+  const px = OX + x * W, py = OY + y * H;
+  const sprite = valid && tool !== 'erase' ? (tool === 'belt' ? belt(px,py,direction) : machine(tool,px,py,direction)) : '';
+  layer.innerHTML = `<rect x="${px+2}" y="${py+2}" width="72" height="62" rx="4" fill="${valid ? '#9dd2a435' : '#f08e7435'}" stroke="${valid ? '#ddf5af' : '#ff9a83'}" stroke-width="2"/><g opacity=".65">${sprite}</g>`;
+}
+
+scene.addEventListener('pointerdown', event => {
+  const tile = event.target.closest('.hit-tile');
+  if (!tile || event.button !== 0) return;
+  event.preventDefault();
+  dragging = true;
+  lastCell = key(tile.dataset.x, tile.dataset.y);
+  act(+tile.dataset.x, +tile.dataset.y);
+});
+scene.addEventListener('pointermove', event => {
+  const hit = document.elementFromPoint(event.clientX, event.clientY)?.closest('.hit-tile');
+  if (hit && dragging && ['belt','erase'].includes(tool)) {
+    const next = key(hit.dataset.x, hit.dataset.y);
+    if (next !== lastCell) {
+      lastCell = next;
+      act(+hit.dataset.x, +hit.dataset.y);
+      return;
+    }
+  }
+  ghost(hit);
+});
+scene.addEventListener('pointerleave', () => ghost(null));
+for (const event of ['pointerup','pointercancel','blur']) window.addEventListener(event, () => { dragging = false; });
+scene.addEventListener('keydown', event => {
+  const hit = event.target.closest('.hit-tile');
+  if (!hit) return;
+  let x = +hit.dataset.x, y = +hit.dataset.y;
+  const movement = { ArrowRight: [1,0], ArrowLeft: [-1,0], ArrowDown: [0,1], ArrowUp: [0,-1] }[event.key];
+  if (event.key === 'Enter') act(x, y);
+  else if (movement) {
+    x = Math.max(0, Math.min(7, x + movement[0]));
+    y = Math.max(0, Math.min(7, y + movement[1]));
+  } else return;
+  event.preventDefault();
+  focusedCell = y * 8 + x;
+  scene.querySelectorAll('.hit-tile').forEach(tile => { tile.tabIndex = -1; });
+  const next = scene.querySelector(`[data-x="${x}"][data-y="${y}"]`);
+  next.tabIndex = 0;
+  next.focus();
+  ghost(next);
+});
+
+function rotate() {
+  direction = (direction + 1) % 4;
+  $('#direction').textContent = dirs[direction];
+  toast('Placement direction ' + dirs[direction]);
+}
+
+function syncControls() {
+  const { state } = shift;
+  $('#mode-label').textContent = { planning:'Pre-shift planning', running:'Shift live', paused:'Shift paused', won:'Contract fulfilled', lost:'Shift failed' }[state];
+  $('#play-label').textContent = { planning:'Clock in', running:'Pause shift', paused:'Resume shift', won:'Retry shift', lost:'Retry shift' }[state];
+  $('#play-icon').textContent = state === 'running' ? 'Ⅱ' : '▶';
+  $('#undo').disabled = !shift.canUndo;
+  $('#redo').disabled = !shift.canRedo;
+  $('#reset').disabled = state !== 'planning';
+  $('#replan').hidden = state !== 'paused';
+  scene.classList.toggle('is-paused', state !== 'running' || reducedMotion.matches);
+  inspect(...selection);
+}
+
+function refreshCounters() {
+  const seconds = Math.ceil(shift.timeLeft - 1e-9);
+  $('#shift-time').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  shift.counts.forEach(({ delivered, target }, index) => {
+    const count = $('#count-' + index);
+    count.textContent = `${delivered} / ${target}`;
+    $('#track-' + index).style.width = Math.min(100, delivered / target * 100) + '%';
+  });
+  const rejected = shift.counts.reduce((total, dock) => total + dock.rejected, 0);
+  $('#rejected').textContent = 'Rejected: ' + rejected;
+  const blocked = [...shift.engine.packages.values()].filter(pkg => pkg.isBlocked).length;
+  const waiting = [...shift.engine.machines.values()].filter(unit => unit.state === 'WAITING_FOR_OUTPUT').length;
+  const intake = [...shift.engine.chuteBlockedMap.values()].some(Boolean);
+  $('#line-status').textContent = blocked || waiting || intake ? `Blocked: ${blocked + waiting} cargo${intake ? ' · intake waiting' : ''}` : 'Line clear';
+  const unit = shift.engine.machines.get(key(...selection));
+  if (unit) $('#inspect-tag').textContent = { IDLE:'Ready', PROCESSING:'Processing cargo', WAITING_FOR_OUTPUT:'Output blocked' }[unit.state];
+}
+
+function retry() {
+  shift.retry();
+  effects.length = 0;
+  previousPositions.clear();
+  refreshLayout();
+  refreshCounters();
+}
+
+function togglePlay() {
+  if (shift.state === 'won' || shift.state === 'lost') retry();
+  else shift.toggle();
+  syncControls();
+  clickSound();
+}
+
+const help = $('#help-dialog');
+$('#help').onclick = () => {
+  if (shift.state === 'running') togglePlay();
+  help.showModal();
+};
+$('#close-help').onclick = $('#got-it').onclick = () => help.close();
+$('#rotate').onclick = rotate;
+$('#play').onclick = togglePlay;
+$('#replan').onclick = retry;
+$('#undo').onclick = () => { shift.undo(); refreshLayout(); };
+$('#redo').onclick = () => { shift.redo(); refreshLayout(); };
+$('#reset').onclick = () => { shift.resetLayout(); refreshLayout(); toast('Layout cleared. Undo restores it.'); };
+$('#speed').onclick = () => {
+  speed = speed === 1 ? 2 : 1;
+  $('#speed').textContent = speed + '×';
+};
+$('#sorter-filter').onchange = event => {
+  const [x, y] = selection;
+  const piece = tiles.get(key(x, y));
+  if (piece?.type === 'sorter') shift.edit({x, y}, { ...piece, filter: event.target.value });
+  refreshLayout();
+};
+$('#grid-toggle').onclick = () => {
+  const hidden = scene.classList.toggle('grid-hidden');
+  $('#grid-toggle').setAttribute('aria-pressed', String(!hidden));
+  $('#grid-toggle span').textContent = hidden ? 'Grid off' : 'Grid on';
+};
+$('#sound').onclick = () => {
+  sound = !sound;
+  $('#sound').textContent = sound ? '♫' : '♪';
+  $('#sound').setAttribute('aria-label', sound ? 'Disable sound' : 'Enable sound');
+  $('#sound').setAttribute('aria-pressed', String(sound));
+  clickSound();
+};
+const tools = ['inspect','belt','sorter','erase','sprayer','stamper'];
+for (const button of document.querySelectorAll('[data-tool]')) button.onclick = () => selectTool(button.dataset.tool);
+window.addEventListener('keydown', event => {
+  if (help.open || event.repeat || event.target.closest('select, input, textarea')) return;
+  const letter = event.key.toLowerCase();
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && ['z','y'].includes(letter)) {
+    event.preventDefault();
+    if (letter === 'y' || event.shiftKey) $('#redo').click();
+    else $('#undo').click();
+    return;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (letter === 'escape') selectTool('inspect');
+  if (letter === 'r') rotate();
+  if (/^[1-6]$/.test(letter)) selectTool(tools[Number(letter) - 1]);
+  if (event.code === 'Space' && event.target === document.body) {
+    event.preventDefault();
+    togglePlay();
+  }
+});
+
+refreshLayout();
+refreshCounters();
+let previous = performance.now();
+function frame(now) {
+  const dt = (now - previous) / 1000;
+  previous = now;
+  if (shift.state === 'running' && !document.hidden) {
+    shift.advance(dt * speed, () => {
+      previousPositions.clear();
+      for (const pkg of shift.engine.packages.values()) previousPositions.set(pkg.id, position(pkg));
+    });
+    drawMotion();
+    refreshCounters();
+    if (shift.state !== 'running') {
+      syncControls();
+      toast(shift.state === 'won' ? 'Both contracts fulfilled!' : 'Contract missed. Retry and adjust the route.');
+    }
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
