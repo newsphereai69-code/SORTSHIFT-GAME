@@ -1,3 +1,6 @@
+import { campaign } from './campaign';
+import { setupCampaignMenu } from './campaign-menu';
+import { loadSave, persist, recordWin } from './progression';
 import { Shift } from './shift';
 import { getNeighborCoord } from './core/types';
 
@@ -9,13 +12,16 @@ $('#sprite-library').style.cssText = 'position:absolute;width:0;height:0;overflo
 const scene = $('#scene');
 const OX=176, OY=110, W=76, H=66;
 const dirs=['↑','→','↓','←'];
-const shift = new Shift();
+const save = loadSave();
+let levelIndex = save.unlocked - 1;
+let shift;
+let lastPhase = -1;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const effects = [];
 const previousPositions = new Map();
 const key = (x, y) => `${x},${y}`;
-let tiles = shift.tiles;
-let tool = 'inspect', direction = 1, speed = 1, sound = false, toastTimer;
+let tiles;
+let tool = 'inspect', direction = 1, speed = save.settings.speed, sound = save.settings.sound, toastTimer;
 let dragging = false, lastCell = '', focusedCell = 0, selection = [1, 1];
 
 const use=(id,x,y,w=76,h=86,extra='')=>`<use href="#${id}" x="${x}" y="${y}" width="${w}" height="${h}" ${extra}/>`;
@@ -29,8 +35,8 @@ function backdrop(){
  <text x="480" y="101" text-anchor="middle" font-family="Arial" font-size="7.5" letter-spacing="3" fill="#d4d5b5">KEEP THE GOOD THINGS MOVING</text></g>
  <g font-family="Arial" font-size="8" fill="#c9ccb0" opacity=".65">${Array.from({length:8},(_,i)=>`<text x="${OX+i*W+38}" y="73" text-anchor="middle">${String(i+1).padStart(2,'0')}</text><text x="144" y="${OY+i*H+37}" text-anchor="middle">${String.fromCharCode(65+i)}</text>`).join('')}</g>
  <g clip-path="url(#floor-clip)"><path d="M198 122h54m-54 0v40M762 122h-54m54 0v40M198 625h54m-54 0v-40M762 625h-54m54 0v-40" stroke="#d8d7b6" stroke-width="2" fill="none" opacity=".5"/>
- <path d="M392 299h176v148H392z" fill="none" stroke="#d0ba79" stroke-width="3" stroke-dasharray="10 7"/><path d="M399 307h162v132H399z" fill="#526d5b" opacity=".4"/>
- <text x="480" y="468" text-anchor="middle" font-family="Arial" font-size="8" letter-spacing="2.5" fill="#4d6a56">UTILITY ZONE • KEEP CLEAR</text>
+ ${levelIndex === 0 ? `<path d="M392 299h176v148H392z" fill="none" stroke="#d0ba79" stroke-width="3" stroke-dasharray="10 7"/><path d="M399 307h162v132H399z" fill="#526d5b" opacity=".4"/>
+ <text x="480" y="468" text-anchor="middle" font-family="Arial" font-size="8" letter-spacing="2.5" fill="#4d6a56">UTILITY ZONE • KEEP CLEAR</text>` : ''}
  <g fill="#b9c4a4" opacity=".2"><path d="M599 382h91v2h-91zm0 8h91v2h-91zm0 8h91v2h-91z"/><text x="645" y="371" text-anchor="middle" font-family="Arial" font-size="28" font-weight="900">01</text></g>
  <path d="M200 296v143m7-143v143" stroke="#aeba99" opacity=".3" stroke-width="2"/>
  </g>
@@ -63,24 +69,46 @@ function draw(){
     } else html += belt(px, py, t.dir);
  }
  }
- html+=use('compressor',OX+3*W,OY+3*H-20,152,154);
+ if (levelIndex === 0) html+=use('compressor',OX+3*W,OY+3*H-20,152,154);
  for(const [k,t] of tiles){const [x,y]=k.split(',').map(Number), px=OX+x*W,py=OY+y*H;
-  if(t.type==='belt'||t.type==='compressor')continue;
+  if (t.type === 'belt') {
+    if (t.padded) html += `<rect x="${px+4}" y="${py+4}" width="68" height="58" rx="7" fill="none" stroke="#efc586" stroke-width="2" stroke-dasharray="5 4"/>`;
+    continue;
+  }
+  if (t.type === 'compressor') {
+    if (levelIndex !== 0) html += `<rect x="${px+5}" y="${py+5}" width="66" height="56" rx="5" fill="#657966" stroke="#c5ac77" stroke-dasharray="5 4"/>` + use('pallet',px+6,py+5,64,56);
+    continue;
+  }
+  if (t.type === 'chute') {
+    html += use('chute',px,py-30,76,100);
+    html += `<text x="${px+60}" y="${py+55}" font-size="16" font-weight="bold" fill="#fff1ad" stroke="#283e38" stroke-width="3" paint-order="stroke">${dirs[t.dir]}</text>`;
+    continue;
+  }
   if (t.dir !== undefined) html += machine(t.type === 'sorter' ? 'sorter-body' : t.type, px, py, t.dir);
   else html+=use(t.type,px,py-30,76,100);
  }
  html+='</g>';
- html+=`<g font-family="Arial" text-anchor="middle" font-weight="700" font-size="8" letter-spacing="1"><g><rect x="${OX+W-5}" y="${OY+H-52}" width="86" height="17" rx="4" fill="#2b453b"/><text x="${OX+W+38}" y="${OY+H-40}" fill="#e9c68a">MIXED INTAKE</text></g><g><rect x="${OX+6*W-6}" y="${OY+H-52}" width="88" height="17" rx="4" fill="#2b453b"/><text x="${OX+6*W+38}" y="${OY+H-40}" fill="#b6d6b2">CRATES / A</text></g><g><rect x="${OX+6*W-6}" y="${OY+6*H-52}" width="88" height="17" rx="4" fill="#2b453b"/><text x="${OX+6*W+38}" y="${OY+6*H-40}" fill="#efb49a">CYLINDERS / B</text></g></g>`;
+ for (const [index, feed] of [shift.level.chute, ...(shift.level.extraChutes ?? [])].entries()) {
+   html += floorLabel(feed.coord, shift.level.extraChutes ? 'INTAKE ' + (index+1) : 'INTAKE', '#e9c68a');
+ }
+ for (const [index, dock] of shift.level.docks.entries()) {
+   html += floorLabel(dock.coord, 'DOCK ' + 'AB'[index], index ? '#efb49a' : '#b6d6b2');
+ }
  html+='<g id="motion"></g><g id="hover-ghost" pointer-events="none"></g><g id="interactions" role="group" aria-label="Factory tiles. Use arrow keys to navigate and Enter to use the selected tool.">';
  for(let y=0;y<8;y++)for(let x=0;x<8;x++)html+=`<rect class="hit-tile" data-x="${x}" data-y="${y}" x="${OX+x*W+2}" y="${OY+y*H+2}" width="72" height="62" rx="3" role="button" tabindex="${y*8+x===focusedCell?0:-1}" aria-label="Tile ${x+1}, ${y+1}: ${tiles.get(key(x,y))?.type||'empty'}"/>`;
  html+='</g>';scene.innerHTML=html;scene.classList.toggle('is-paused',shift.state !== 'running' || reducedMotion.matches);drawMotion();
 }
+function floorLabel({x,y}, label, color) {
+  const px = OX + x * W + 38, py = OY + y * H - 43;
+  return `<g text-anchor="middle" font-family="Arial" font-weight="700" font-size="8" letter-spacing="1"><rect x="${px-34}" y="${py-9}" width="68" height="16" rx="4" fill="#2b453b"/><text x="${px}" y="${py+2}" fill="${color}">${label}</text></g>`;
+}
+
 function toast(message){$('#toast').textContent=message;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),2600);}
 let audio;
 function clickSound(){if(!sound)return;audio??=new AudioContext();audio.resume();const osc=audio.createOscillator(),gain=audio.createGain();osc.type='sine';osc.frequency.setValueAtTime(440,audio.currentTime);osc.frequency.exponentialRampToValueAtTime(220,audio.currentTime+.07);gain.gain.setValueAtTime(.035,audio.currentTime);gain.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.08);osc.connect(gain);gain.connect(audio.destination);osc.start();osc.stop(audio.currentTime+.09);}
 
 function outputs(tile) {
-  if (tile?.type === 'chute') return [shift.level.chute.direction];
+  if (tile?.type === 'chute') return [tile.dir];
   if (tile?.type === 'sorter') return [tile.dir, (tile.dir + 1) % 4];
   return tile?.dir === undefined ? [] : [tile.dir];
 }
@@ -94,7 +122,8 @@ function position(pkg) {
   return [from.x + (to.x - from.x) * progress, from.y + (to.y - from.y) * progress];
 }
 
-shift.engine.subscribe(({ type, data, package: pkg }) => {
+function listenToShift() {
+ shift.engine.subscribe(({ type, data, package: pkg }) => {
   const coord = data?.dockCoord ?? data?.coord ?? data?.from;
   if (!coord) return;
   const sorter = type === 'PACKAGE_MOVED' && shift.engine.sorters.get(key(coord.x, coord.y));
@@ -105,7 +134,9 @@ shift.engine.subscribe(({ type, data, package: pkg }) => {
     PACKAGE_DELIVERED: 'accepted', PACKAGE_REJECTED: 'rejected', MACHINE_PROCESSED: 'processed',
   }[type];
   if (kind) effects.push({ kind, coord, start: shift.engine.simulationTime });
-});
+  if (data?.reason === 'FRAGILE_TURN') toast('Fragile cargo broke on a bare turn. Pad the corner belt.');
+ });
+}
 
 function drawMotion() {
   const layer = $('#motion');
@@ -119,10 +150,9 @@ function drawMotion() {
     const alpha = shift.interpolation;
     const px = OX + (oldX + (x - oldX) * alpha + .5) * W;
     const py = OY + (oldY + (y - oldY) * alpha + .5) * H;
-    const sprite = pkg.shape === 'CYLINDER'
-      ? (pkg.color === 'RED' ? 'cylinder' : 'brown-cylinder')
-      : (pkg.color === 'RED' ? 'red-crate' : 'crate');
+    const sprite = cargoSprite(pkg.shape, pkg.color);
     html += use(sprite, px - 23, py - 36, 46, 46);
+    if (pkg.fragile) html += `<path d="M${px-4} ${py-13}l4-5 4 5-4 5z" fill="#fff4b2" stroke="#854c40"/>`;
     if (pkg.isBlocked) html += warning(pkg.targetCoord);
   }
   for (const [k, blocked] of engine.chuteBlockedMap) {
@@ -169,6 +199,15 @@ function drawMotion() {
   layer.innerHTML = html;
 }
 
+function cargoSprite(shape, color) {
+  if (shape === 'CYLINDER') return color === 'RED' ? 'cylinder' : 'brown-cylinder';
+  return color === 'RED' ? 'red-crate' : 'crate';
+}
+
+function cargoName(shape, color) {
+  return (color === 'RED' ? 'Red' : 'Brown') + (shape === 'CYLINDER' ? ' cylinders' : ' crates');
+}
+
 function warning({x, y}) {
   return `<g transform="translate(${OX+x*W+59} ${OY+y*H+13})"><circle r="8" fill="#833e30" stroke="#ffb484"/><text y="4" text-anchor="middle" font-size="12" font-weight="bold" fill="#fff2cf">!</text></g>`;
 }
@@ -189,13 +228,27 @@ const details = {
 function inspect(x, y) {
   selection = [x, y];
   const t = tiles.get(key(x, y));
-  const [title, tag, desc, icon] = details[t?.type ?? 'empty'];
+  let [title, tag, desc, icon] = details[t?.type ?? 'empty'];
+  if (t?.type === 'chute') {
+    const feed = [shift.level.chute, ...(shift.level.extraChutes ?? [])].find(entry => entry.coord.x === x && entry.coord.y === y);
+    desc = [...new Set(feed.schedule.map(item => cargoName(item.shape, item.color)))].join(' and ') + ' enter on schedule.';
+    if (shift.level.fragile) desc += ' Cargo is fragile.';
+  }
+  if (t?.type.startsWith('dock')) {
+    const dock = shift.contracts.find(entry => entry.coord.x === x && entry.coord.y === y);
+    desc = 'Accepts ' + cargoName(dock.acceptedShape, dock.acceptedColor).toLowerCase() + '. Other cargo is rejected.';
+    tag = cargoName(dock.acceptedShape, dock.acceptedColor);
+  }
+  if (t?.type === 'compressor' && levelIndex !== 0) {
+    title = 'Storage pallet'; desc = 'Fixed equipment. Build around this tile.'; icon = 'pallet';
+  }
+  if (t?.padded) tag = 'Padded conveyor';
   $('#inspect-title').textContent = title;
   $('#inspect-tag').textContent = tag;
   $('#inspect-description').textContent = desc;
   $('#inspect-icon use').setAttribute('href', '#' + icon);
   const routes = [];
-  if (t?.type === 'chute') routes.push('Output →');
+  if (t?.type === 'chute') routes.push('Output ' + dirs[t.dir]);
   if (t?.type === 'sorter') routes.push('Inlet ' + dirs[t.dir], 'Straight ' + dirs[t.dir], 'Divert ' + dirs[(t.dir + 1) % 4]);
   if (['belt','sprayer','stamper'].includes(t?.type)) routes.push('Rear / side in', 'Output ' + dirs[t.dir]);
   if (t?.type.startsWith('dock')) routes.push('Any side in');
@@ -206,6 +259,7 @@ function inspect(x, y) {
 }
 
 function selectTool(value) {
+  if (!['inspect','erase'].includes(value) && !shift.level.tools.includes(value)) return;
   tool = value;
   for (const button of document.querySelectorAll('[data-tool]')) {
     const active = button.dataset.tool === tool;
@@ -227,8 +281,11 @@ function act(x, y) {
   if (tool === 'inspect') { inspect(x, y); return; }
   if (shift.state !== 'planning') { toast('Construction opens between shifts.'); return; }
   if (tiles.get(key(x, y))?.fixed) { toast('Fixed equipment. Choose an open tile.'); return; }
-  const piece = tool === 'erase' ? undefined : { type: tool, dir: direction, filter: tool === 'sorter' ? 'both' : undefined };
-  if (!shift.edit({ x, y }, piece)) return;
+  const piece = tool === 'erase' ? undefined : { type: tool, dir: direction, filter: tool === 'sorter' ? 'both' : undefined, padded: tool === 'belt' && shift.level.fragile && $('#padded').checked };
+  if (!shift.edit({ x, y }, piece)) {
+    if (tool === 'belt' && shift.belts === shift.beltLimit && tiles.get(key(x,y))?.type !== 'belt') toast('Conveyor rack is full.');
+    return;
+  }
   selection = [x, y];
   refreshLayout();
   clickSound();
@@ -239,7 +296,8 @@ function ghost(tile) {
   if (!tile || tool === 'inspect') { layer.innerHTML = ''; return; }
   const x = +tile.dataset.x, y = +tile.dataset.y;
   const existing = tiles.get(key(x, y));
-  const valid = shift.state === 'planning' && !existing?.fixed && (tool !== 'erase' || existing);
+  const hasBelt = tool !== 'belt' || existing?.type === 'belt' || shift.beltLimit === undefined || shift.belts < shift.beltLimit;
+  const valid = hasBelt && shift.state === 'planning' && !existing?.fixed && (tool !== 'erase' || existing);
   const px = OX + x * W, py = OY + y * H;
   const sprite = valid && tool !== 'erase' ? (tool === 'belt' ? belt(px,py,direction) : machine(tool,px,py,direction)) : '';
   layer.innerHTML = `<rect x="${px+2}" y="${py+2}" width="72" height="62" rx="4" fill="${valid ? '#9dd2a435' : '#f08e7435'}" stroke="${valid ? '#ddf5af' : '#ff9a83'}" stroke-width="2"/><g opacity=".65">${sprite}</g>`;
@@ -301,11 +359,34 @@ function syncControls() {
   $('#redo').disabled = !shift.canRedo;
   $('#reset').disabled = state !== 'planning';
   $('#replan').hidden = state !== 'paused';
+  $('#padding-control').hidden = !shift.level.fragile;
+  $('#padded').disabled = state !== 'planning';
+  $('#belt-budget').hidden = shift.beltLimit === undefined;
+  $('#belt-budget').textContent = shift.belts + ' / ' + (shift.beltLimit ?? 0) + ' belts';
+  $('#next-shift').hidden = state !== 'won' || levelIndex + 1 >= campaign.length;
   scene.classList.toggle('is-paused', state !== 'running' || reducedMotion.matches);
   inspect(...selection);
 }
 
+function refreshContract() {
+  const rows = [...document.querySelectorAll('.contract-item')];
+  rows.forEach((row, index) => {
+    const dock = shift.contracts[index];
+    row.hidden = !dock;
+    if (!dock) return;
+    row.querySelector('h3').firstChild.textContent = cargoName(dock.acceptedShape, dock.acceptedColor) + ' ';
+    row.querySelector('use').setAttribute('href', '#' + cargoSprite(dock.acceptedShape, dock.acceptedColor));
+  });
+  lastPhase = shift.phase;
+  inspect(...selection);
+}
+
 function refreshCounters() {
+  if (lastPhase !== shift.phase) refreshContract();
+  if (shift.level.change) {
+    const secondsToChange = Math.max(0, Math.ceil(shift.level.change.at - shift.engine.simulationTime - 1e-9));
+    $('#contract-phase').textContent = shift.phase ? 'Contract 2 of 2 · Paint the late feed red' : 'Contract 1 of 2 · Dock changes in ' + secondsToChange + ' s';
+  }
   const seconds = Math.ceil(shift.timeLeft - 1e-9);
   $('#shift-time').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   shift.counts.forEach(({ delivered, target }, index) => {
@@ -313,7 +394,7 @@ function refreshCounters() {
     count.textContent = `${delivered} / ${target}`;
     $('#track-' + index).style.width = Math.min(100, delivered / target * 100) + '%';
   });
-  const rejected = shift.counts.reduce((total, dock) => total + dock.rejected, 0);
+  const rejected = shift.rejected;
   $('#rejected').textContent = 'Rejected: ' + rejected;
   const blocked = [...shift.engine.packages.values()].filter(pkg => pkg.isBlocked).length;
   const waiting = [...shift.engine.machines.values()].filter(unit => unit.state === 'WAITING_FOR_OUTPUT').length;
@@ -325,6 +406,7 @@ function refreshCounters() {
 
 function retry() {
   shift.retry();
+  $('#shift-result').hidden = true;
   effects.length = 0;
   previousPositions.clear();
   refreshLayout();
@@ -353,6 +435,8 @@ $('#reset').onclick = () => { shift.resetLayout(); refreshLayout(); toast('Layou
 $('#speed').onclick = () => {
   speed = speed === 1 ? 2 : 1;
   $('#speed').textContent = speed + '×';
+  save.settings.speed = speed;
+  saveProgress();
 };
 $('#sorter-filter').onchange = event => {
   const [x, y] = selection;
@@ -364,18 +448,22 @@ $('#grid-toggle').onclick = () => {
   const hidden = scene.classList.toggle('grid-hidden');
   $('#grid-toggle').setAttribute('aria-pressed', String(!hidden));
   $('#grid-toggle span').textContent = hidden ? 'Grid off' : 'Grid on';
+  save.settings.grid = !hidden;
+  saveProgress();
 };
 $('#sound').onclick = () => {
   sound = !sound;
   $('#sound').textContent = sound ? '♫' : '♪';
   $('#sound').setAttribute('aria-label', sound ? 'Disable sound' : 'Enable sound');
   $('#sound').setAttribute('aria-pressed', String(sound));
+  save.settings.sound = sound;
+  saveProgress();
   clickSound();
 };
 const tools = ['inspect','belt','sorter','erase','sprayer','stamper'];
 for (const button of document.querySelectorAll('[data-tool]')) button.onclick = () => selectTool(button.dataset.tool);
 window.addEventListener('keydown', event => {
-  if (help.open || event.repeat || event.target.closest('select, input, textarea')) return;
+  if (help.open || $('#campaign-dialog').open || event.repeat || event.target.closest('select, input:not([type=checkbox]), textarea')) return;
   const letter = event.key.toLowerCase();
   if ((event.ctrlKey || event.metaKey) && !event.altKey && ['z','y'].includes(letter)) {
     event.preventDefault();
@@ -393,8 +481,70 @@ window.addEventListener('keydown', event => {
   }
 });
 
-refreshLayout();
-refreshCounters();
+function saveProgress() {
+  $('#save-status').textContent = persist(save) ? '' : 'Progress could not be saved on this device.';
+}
+
+function openLevel(index) {
+  if (!Number.isInteger(index) || index < 0 || index >= save.unlocked) return false;
+  levelIndex = index;
+  shift = new Shift(campaign[index], { ...save.upgrades });
+  listenToShift();
+  const number = String(index+1).padStart(2, '0');
+  $('#level-badge').textContent = 'LEVEL ' + number;
+  $('#level-title').textContent = shift.level.name;
+  $('#title-period').hidden = shift.level.name.endsWith('!');
+  $('.level-heading .eyebrow span').textContent = number + ' / THE SORTING FLOOR';
+  $('#level-brief').textContent = shift.level.brief;
+  $('#challenge-goal').textContent = 'Optional · ' + shift.level.challenge.label;
+  $('#contract-phase').hidden = !shift.level.change;
+  $('#shift-result').hidden = true;
+  $('#padded').checked = false;
+  for (const button of document.querySelectorAll('[data-tool]')) {
+    button.hidden = !['inspect','erase'].includes(button.dataset.tool) && !shift.level.tools.includes(button.dataset.tool);
+  }
+  selection = [shift.level.chute.coord.x, shift.level.chute.coord.y];
+  direction = shift.level.chute.direction;
+  $('#direction').textContent = dirs[direction];
+  focusedCell = 0;
+  dragging = false;
+  lastPhase = -1;
+  effects.length = 0;
+  previousPositions.clear();
+  tiles = shift.tiles;
+  draw();
+  selectTool('inspect');
+  syncControls();
+  refreshCounters();
+  return true;
+}
+
+function reportResult() {
+  const result = $('#shift-result');
+  result.hidden = false;
+  if (shift.state === 'won') {
+    const win = recordWin(save, levelIndex, { time: shift.engine.simulationTime, pieces: shift.pieces, rejected: shift.rejected });
+    saveProgress();
+    result.textContent = '★'.repeat(win.stars) + '☆'.repeat(3-win.stars) + ' · ' + shift.engine.simulationTime.toFixed(2) + ' s · Score ' + win.score + ' · +' + win.payout + ' Bucks';
+    toast('Shift complete. ' + win.stars + ' of 3 stars.');
+  } else {
+    result.textContent = shift.level.change && shift.phase === 0 ? 'The first contract missed its deadline.' : 'Contract missed. Inspect the line and retry.';
+    toast(result.textContent);
+  }
+}
+
+setupCampaignMenu(save, openLevel, () => {
+  if (shift.state === 'running') togglePlay();
+}, saveProgress);
+$('#next-shift').onclick = () => openLevel(levelIndex + 1);
+$('#sound').textContent = sound ? '♫' : '♪';
+$('#sound').setAttribute('aria-pressed', String(sound));
+$('#sound').setAttribute('aria-label', sound ? 'Disable sound' : 'Enable sound');
+$('#speed').textContent = speed + '×';
+scene.classList.toggle('grid-hidden', !save.settings.grid);
+$('#grid-toggle').setAttribute('aria-pressed', String(save.settings.grid));
+$('#grid-toggle span').textContent = save.settings.grid ? 'Grid on' : 'Grid off';
+openLevel(levelIndex);
 let previous = performance.now();
 function frame(now) {
   const dt = (now - previous) / 1000;
@@ -408,7 +558,7 @@ function frame(now) {
     refreshCounters();
     if (shift.state !== 'running') {
       syncControls();
-      toast(shift.state === 'won' ? 'Both contracts fulfilled!' : 'Contract missed. Retry and adjust the route.');
+      reportResult();
     }
   }
   requestAnimationFrame(frame);

@@ -15,6 +15,7 @@ import { PackageEntity } from '../package/PackageEntity';
 
 export interface ChuteSpawnEvent {
   time: number;
+  fragile?: boolean;
   shape: PackageShape;
   color: PackageColor;
 }
@@ -117,7 +118,7 @@ export class SimulationEngine {
     return this.grid.setTile(coord, TileType.DOCK);
   }
 
-  public placeConveyor(coord: GridCoord, direction: Direction, speed: number = 2.0): boolean {
+  public placeConveyor(coord: GridCoord, direction: Direction, speed: number = 2.0, padded = false): boolean {
     if (!this.grid.isInBounds(coord)) return false;
     const tile = this.grid.getTile(coord);
     if (!tile) return false;
@@ -129,7 +130,7 @@ export class SimulationEngine {
 
     const key = this.grid.getKey(coord);
     this.conveyors.set(key, new ConveyorNode({ coord, direction, speed }));
-    this.grid.setTile(coord, TileType.CONVEYOR, { direction, speed });
+    this.grid.setTile(coord, TileType.CONVEYOR, { direction, speed, padded });
     return true;
   }
 
@@ -416,7 +417,7 @@ export class SimulationEngine {
             id: pkgId,
             shape: scheduledItem.shape,
             color: scheduledItem.color,
-            spawnCoord: chute.coord
+            spawnCoord: chute.coord, fragile: scheduledItem.fragile
           });
           pkg.setInTransit(targetCoord);
           this.packages.set(pkgId, pkg);
@@ -505,6 +506,12 @@ export class SimulationEngine {
           if (conveyor) {
             const nextCoord = conveyor.getTargetCoord();
             const travelDir = conveyor.direction;
+            const arrival = this.getDirectionBetween(pkg.currentCoord, atCoord);
+            if (pkg.fragile && arrival !== travelDir && tile.metadata?.padded !== true) {
+              pkg.markRejected();
+              this.emit('PACKAGE_REJECTED', pkg, { coord: atCoord, reason: 'FRAGILE_TURN' });
+              continue;
+            }
 
             if (this.canAcceptPackageAt(nextCoord, travelDir, pkg.id)) {
               pkg.setInTransit(nextCoord, conveyor.speed);

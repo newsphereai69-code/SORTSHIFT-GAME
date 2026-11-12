@@ -8,10 +8,12 @@ export interface PackageConfig {
   color: PackageColor;
   spawnCoord: GridCoord;
   speed?: number;
+  fragile?: boolean;
 }
 
 export class PackageEntity {
   readonly id: string;
+  readonly fragile: boolean;
   shape: PackageShape;
   color: PackageColor;
   
@@ -24,6 +26,7 @@ export class PackageEntity {
 
   constructor(config: PackageConfig) {
     this.id = config.id;
+    this.fragile = config.fragile ?? false;
     this.shape = config.shape;
     this.color = config.color;
     this.currentCoord = { ...config.spawnCoord };
@@ -93,4 +96,3 @@ export class PackageEntity {
     this.currentCoord = { ...this.targetCoord };
   }
 }
-

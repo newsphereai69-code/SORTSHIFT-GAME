@@ -1,19 +1,21 @@
-import { createLevel1Config } from './core/level/LevelData';
+import { campaign, CampaignLevel } from './campaign';
+import { assertLevel } from './validate-level';
 import { SimulationEngine } from './core/simulation/SimulationEngine';
 import { Direction, GridCoord, PackageColor, PackageShape } from './core/types';
 
 export type Piece = {
   type: 'belt' | 'sorter' | 'sprayer' | 'stamper';
   dir: Direction;
+  padded?: boolean;
   filter?: 'both' | 'color' | 'shape';
 };
-type FixedPiece = { type: 'chute' | 'dock-a' | 'dock-b' | 'compressor'; fixed: true };
+type FixedPiece = { type: 'chute' | 'dock-a' | 'dock-b' | 'compressor'; fixed: true; dir?: Direction };
 type Layout = Map<string, Piece>;
 type State = 'planning' | 'running' | 'paused' | 'won' | 'lost';
 
 export class Shift {
-  readonly level = createLevel1Config();
-  readonly engine = new SimulationEngine(this.level.width, this.level.height);
+  readonly engine: SimulationEngine;
+  phase = 0;
   readonly fixed = new Map<string, FixedPiece>();
   private layout: Layout = new Map();
   private past: Layout[] = [];
@@ -21,10 +23,17 @@ export class Shift {
   private remainder = 0;
   state: State = 'planning';
 
-  constructor() {
-    const { chute, obstacles, docks } = this.level;
-    this.engine.placeChute(chute.coord, chute.direction, chute.schedule);
-    this.fixed.set(this.key(chute.coord), { type: 'chute', fixed: true });
+  constructor(
+    readonly level: CampaignLevel = campaign[0],
+    private readonly upgrades = { motor: false, processor: false, capacity: false },
+  ) {
+    assertLevel(level);
+    this.engine = new SimulationEngine(level.width, level.height);
+    const { chute, extraChutes, obstacles, docks } = level;
+    for (const feed of [chute, ...(extraChutes ?? [])]) {
+      this.engine.placeChute(feed.coord, feed.direction, feed.schedule);
+      this.fixed.set(this.key(feed.coord), { type: 'chute', fixed: true, dir: feed.direction });
+    }
     for (const coord of obstacles) {
       this.engine.placeObstacle(coord);
       this.fixed.set(this.key(coord), { type: 'compressor', fixed: true });
@@ -44,8 +53,14 @@ export class Shift {
     return remaining > 1e-9 ? remaining : 0;
   }
   get interpolation() { return this.remainder / this.engine.fixedTimeStep; }
+  get contracts() { return this.phase === 1 ? this.level.change!.docks : this.level.docks; }
+  get beltLimit() { return this.level.beltLimit === undefined ? undefined : this.level.beltLimit + (this.upgrades.capacity ? 3 : 0); }
+  get belts() { return [...this.layout.values()].filter(piece => piece.type === 'belt').length; }
+  get pieces() { return this.layout.size; }
+  get rejected() { return [...this.engine.packages.values()].filter(pkg => pkg.state === 'REJECTED').length; }
+
   get counts() {
-    return this.level.docks.map(dock => {
+    return this.contracts.map(dock => {
       const entry = this.engine.docks.get(this.key(dock.coord))!;
       return { delivered: entry.deliveredCount, rejected: entry.rejectedCount, target: dock.targetCount };
     });
@@ -56,7 +71,11 @@ export class Shift {
     const key = this.key(coord);
     if (!this.engine.grid.isInBounds(coord) || this.fixed.has(key)) return false;
     const current = this.layout.get(key);
-    if (current?.type === piece?.type && current?.dir === piece?.dir && current?.filter === piece?.filter) return false;
+    if (piece && (!this.level.tools.includes(piece.type) || ![0,1,2,3].includes(piece.dir)
+      || (piece.padded && (!this.level.fragile || piece.type !== 'belt'))
+      || (piece.filter !== undefined && (piece.type !== 'sorter' || !['both','color','shape'].includes(piece.filter))))) return false;
+    if (piece?.type === 'belt' && current?.type !== 'belt' && this.beltLimit !== undefined && this.belts >= this.beltLimit) return false;
+    if (current?.type === piece?.type && current?.dir === piece?.dir && current?.filter === piece?.filter && current?.padded === piece?.padded) return false;
     const next = new Map(this.layout);
     if (piece) next.set(key, { ...piece });
     else next.delete(key);
@@ -69,9 +88,9 @@ export class Shift {
     for (const [key, piece] of next) {
       const coord = this.engine.grid.parseKey(key);
       switch (piece.type) {
-        case 'belt': this.engine.placeConveyor(coord, piece.dir); break;
-        case 'sprayer': this.engine.placeSprayer(coord, piece.dir); break;
-        case 'stamper': this.engine.placeStamper(coord, piece.dir); break;
+        case 'belt': this.engine.placeConveyor(coord, piece.dir, this.upgrades.motor ? 2.2 : 2, piece.padded); break;
+        case 'sprayer': this.engine.placeSprayer(coord, piece.dir, PackageColor.RED, (this.level.processorSeconds ?? .5) * (this.upgrades.processor ? .85 : 1)); break;
+        case 'stamper': this.engine.placeStamper(coord, piece.dir, PackageShape.CYLINDER, .6 * (this.upgrades.processor ? .85 : 1)); break;
         case 'sorter':
           this.engine.placeSorter(coord, piece.dir, undefined, {
             color: piece.filter === 'shape' ? undefined : PackageColor.RED,
@@ -107,6 +126,8 @@ export class Shift {
 
   retry() {
     this.engine.reset();
+    this.phase = 0;
+    this.setDockRequirements(this.level.docks);
     this.remainder = 0;
     this.state = 'planning';
   }
@@ -117,18 +138,38 @@ export class Shift {
     else this.retry();
   }
 
+  private setDockRequirements(docks: CampaignLevel['docks']) {
+    for (const dock of docks) {
+      const destination = this.engine.docks.get(this.key(dock.coord))!;
+      destination.acceptedColor = dock.acceptedColor;
+      destination.acceptedShape = dock.acceptedShape;
+      destination.deliveredCount = 0;
+    }
+  }
+
   advance(seconds: number, beforeTick?: () => void) {
     if (this.state !== 'running' || !Number.isFinite(seconds) || seconds <= 0) return;
     this.remainder += seconds;
     const step = this.engine.fixedTimeStep;
     while (this.remainder + 1e-9 >= step) {
       this.remainder = Math.max(0, this.remainder - step);
+      const change = this.level.change;
+      if (change && this.phase === 0 && this.engine.simulationTime + step + 1e-9 >= change.at) {
+        if (!this.counts.every(dock => dock.delivered >= dock.target)) {
+          this.state = 'lost';
+          this.remainder = 0;
+          break;
+        }
+        this.phase = 1;
+        this.setDockRequirements(change.docks);
+      }
       beforeTick?.();
       this.engine.step(step);
-      const counts = this.counts;
-      const resolved = counts.reduce((total, dock) => total + dock.delivered + dock.rejected, 0);
-      if (counts.every(dock => dock.delivered >= dock.target)) this.state = 'won';
-      else if (this.timeLeft <= 1e-9 || resolved === this.level.chute.schedule.length) this.state = 'lost';
+      const finalPhase = !change || this.phase === 1;
+      const completed = [...this.engine.packages.values()].filter(pkg => pkg.state === 'DELIVERED' || pkg.state === 'REJECTED').length;
+      const scheduled = this.level.chute.schedule.length + (this.level.extraChutes ?? []).reduce((sum, feed) => sum + feed.schedule.length, 0);
+      if (finalPhase && this.counts.every(dock => dock.delivered >= dock.target)) this.state = 'won';
+      else if (!this.timeLeft || completed === scheduled) this.state = 'lost';
       if (this.state !== 'running') {
         this.remainder = 0;
         break;
