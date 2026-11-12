@@ -1,0 +1,94 @@
+{
+  "errors": [],
+  "checks": [
+    {
+      "width": 1440,
+      "height": 1000,
+      "overflow": false,
+      "scene": {
+        "x": 39,
+        "y": 208,
+        "width": 1065,
+        "height": 613
+      },
+      "floorInsidePanel": true,
+      "controlsInViewport": true,
+      "verticalOverflow": false
+    },
+    {
+      "width": 1366,
+      "height": 768,
+      "overflow": false,
+      "scene": {
+        "x": 39,
+        "y": 181,
+        "width": 991,
+        "height": 430
+      },
+      "floorInsidePanel": true,
+      "controlsInViewport": true,
+      "verticalOverflow": false
+    },
+    {
+      "width": 1024,
+      "height": 768,
+      "overflow": false,
+      "scene": {
+        "x": 23,
+        "y": 181,
+        "width": 717,
+        "height": 430
+      },
+      "floorInsidePanel": true,
+      "controlsInViewport": true,
+      "verticalOverflow": false
+    },
+    {
+      "width": 768,
+      "height": 1024,
+      "overflow": false,
+      "scene": {
+        "x": 15,
+        "y": 198,
+        "width": 738,
+        "height": 561.1875
+      },
+      "floorInsidePanel": true,
+      "controlsInViewport": true,
+      "verticalOverflow": true
+    },
+    {
+      "width": 390,
+      "height": 844,
+      "overflow": false,
+      "scene": {
+        "x": 15,
+        "y": 195,
+        "width": 360,
+        "height": 273.75
+      },
+      "floorInsidePanel": true,
+      "controlsInViewport": true,
+      "verticalOverflow": true
+    },
+    {
+      "pause": true
+    },
+    {
+      "placement": true,
+      "rotation": true,
+      "removal": true,
+      "protectedEquipment": true,
+      "editedPreviewGuard": true,
+      "reset": true,
+      "inspector": true,
+      "help": true,
+      "speed": true
+    },
+    {
+      "keyboardTileEditing": true,
+      "reducedMotion": true,
+      "touchPlacement": true
+    }
+  ]
+}
