@@ -1,6 +1,7 @@
 import { campaign } from './campaign';
 import { setupCampaignMenu } from './campaign-menu';
-import { loadSave, persist, recordWin } from './progression';
+import { setupFirstShiftGuide } from './first-shift-guide';
+import { loadSave, persist, recordWin, goalResults } from './progression';
 import { Shift } from './shift';
 import { getNeighborCoord } from './core/types';
 
@@ -10,6 +11,13 @@ if (!response.ok) throw new Error('Factory artwork could not load');
 $('#sprite-library').innerHTML = await response.text();
 $('#sprite-library').style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
 const scene = $('#scene');
+const updateFirstShiftGuide = setupFirstShiftGuide(scene, selectTool);
+const compactFloor = matchMedia('(max-width: 600px)');
+function fitFloor() {
+  scene.setAttribute('viewBox', compactFloor.matches ? '149 60 658 612' : '0 0 960 730');
+}
+compactFloor.addEventListener('change', fitFloor);
+fitFloor();
 const OX=176, OY=110, W=76, H=66;
 const dirs=['↑','→','↓','←'];
 const save = loadSave();
@@ -19,6 +27,8 @@ let lastPhase = -1;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const effects = [];
 const previousPositions = new Map();
+const cargoNodes = new Map();
+let lastMotionMarkup = '';
 const key = (x, y) => `${x},${y}`;
 let tiles;
 let tool = 'inspect', direction = 1, speed = save.settings.speed, sound = save.settings.sound, toastTimer;
@@ -94,9 +104,9 @@ function draw(){
  for (const [index, dock] of shift.level.docks.entries()) {
    html += floorLabel(dock.coord, 'DOCK ' + 'AB'[index], index ? '#efb49a' : '#b6d6b2');
  }
- html+='<g id="motion"></g><g id="hover-ghost" pointer-events="none"></g><g id="interactions" role="group" aria-label="Factory tiles. Use arrow keys to navigate and Enter to use the selected tool.">';
+ html+='<g id="motion"><g id="cargo"></g><g id="motion-effects"></g></g><g id="hover-ghost" pointer-events="none"></g><g id="interactions" role="group" aria-label="Factory tiles. Use arrow keys to navigate and Enter to use the selected tool.">';
  for(let y=0;y<8;y++)for(let x=0;x<8;x++)html+=`<rect class="hit-tile" data-x="${x}" data-y="${y}" x="${OX+x*W+2}" y="${OY+y*H+2}" width="72" height="62" rx="3" role="button" tabindex="${y*8+x===focusedCell?0:-1}" aria-label="Tile ${x+1}, ${y+1}: ${tiles.get(key(x,y))?.type||'empty'}"/>`;
- html+='</g>';scene.innerHTML=html;scene.classList.toggle('is-paused',shift.state !== 'running' || reducedMotion.matches);drawMotion();
+ html+='</g>';scene.innerHTML=html;cargoNodes.clear();lastMotionMarkup='';scene.classList.toggle('is-paused',shift.state !== 'running' || reducedMotion.matches);drawMotion();
 }
 function floorLabel({x,y}, label, color) {
   const px = OX + x * W + 38, py = OY + y * H - 43;
@@ -121,7 +131,6 @@ function position(pkg) {
   const { currentCoord: from, targetCoord: to, progress } = pkg;
   return [from.x + (to.x - from.x) * progress, from.y + (to.y - from.y) * progress];
 }
-
 function listenToShift() {
  shift.engine.subscribe(({ type, data, package: pkg }) => {
   const coord = data?.dockCoord ?? data?.coord ?? data?.from;
@@ -139,11 +148,17 @@ function listenToShift() {
 }
 
 function drawMotion() {
-  const layer = $('#motion');
+  const layer = $('#motion-effects');
   const { engine } = shift;
   const tickTime = engine.simulationTime;
   let html = '';
   const active = [...engine.packages.values()].filter(pkg => pkg.state !== 'DELIVERED' && pkg.state !== 'REJECTED');
+  const visible = new Set(active.map(pkg => pkg.id));
+  for (const [id, node] of cargoNodes) {
+    if (visible.has(id)) continue;
+    node.remove();
+    cargoNodes.delete(id);
+  }
   for (const pkg of active) {
     const [x, y] = position(pkg);
     const [oldX, oldY] = previousPositions.get(pkg.id) ?? [x, y];
@@ -151,8 +166,18 @@ function drawMotion() {
     const px = OX + (oldX + (x - oldX) * alpha + .5) * W;
     const py = OY + (oldY + (y - oldY) * alpha + .5) * H;
     const sprite = cargoSprite(pkg.shape, pkg.color);
-    html += use(sprite, px - 23, py - 36, 46, 46);
-    if (pkg.fragile) html += `<path d="M${px-4} ${py-13}l4-5 4 5-4 5z" fill="#fff4b2" stroke="#854c40"/>`;
+    let node = cargoNodes.get(pkg.id);
+    if (!node) {
+      node = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      node.innerHTML = use(sprite, -23, -36, 46, 46)
+        + (pkg.fragile ? '<path d="M-4 -13l4-5 4 5-4 5z" fill="#fff4b2" stroke="#854c40"/>' : '');
+      $('#cargo').append(node);
+      cargoNodes.set(pkg.id, node);
+    }
+    const image = node.firstElementChild;
+    if (image.getAttribute('href') !== '#' + sprite) image.setAttribute('href', '#' + sprite);
+    const translation = `translate(${px} ${py})`;
+    if (node.getAttribute('transform') !== translation) node.setAttribute('transform', translation);
     if (pkg.isBlocked) html += warning(pkg.targetCoord);
   }
   for (const [k, blocked] of engine.chuteBlockedMap) {
@@ -196,7 +221,10 @@ function drawMotion() {
       html += `<text x="${x}" y="${y-33-(reducedMotion.matches ? 0 : age*15)}" opacity="${1-age/.72}" text-anchor="middle" font-size="20" font-weight="bold" fill="${color}" stroke="#213b37" stroke-width="3" paint-order="stroke">${mark}</text>`;
     }
   }
-  layer.innerHTML = html;
+  if (html !== lastMotionMarkup) {
+    layer.innerHTML = html;
+    lastMotionMarkup = html;
+  }
 }
 
 function cargoSprite(shape, color) {
@@ -366,6 +394,7 @@ function syncControls() {
   $('#next-shift').hidden = state !== 'won' || levelIndex + 1 >= campaign.length;
   scene.classList.toggle('is-paused', state !== 'running' || reducedMotion.matches);
   inspect(...selection);
+  updateFirstShiftGuide(shift, Boolean(save.records.level_01));
 }
 
 function refreshContract() {
@@ -381,32 +410,50 @@ function refreshContract() {
   inspect(...selection);
 }
 
+function writeText(selector, text) {
+  const element = $(selector);
+  if (element.textContent !== text) element.textContent = text;
+}
+
 function refreshCounters() {
   if (lastPhase !== shift.phase) refreshContract();
   if (shift.level.change) {
     const secondsToChange = Math.max(0, Math.ceil(shift.level.change.at - shift.engine.simulationTime - 1e-9));
-    $('#contract-phase').textContent = shift.phase ? 'Contract 2 of 2 · Paint the late feed red' : 'Contract 1 of 2 · Dock changes in ' + secondsToChange + ' s';
+    const remaining = shift.counts.reduce((total, dock) => total + Math.max(0, dock.target - dock.delivered), 0);
+    const summary = remaining ? remaining + ' brown crates due in ' + secondsToChange + ' s' : 'First quota met · Dock changes in ' + secondsToChange + ' s';
+    writeText('#contract-phase', shift.phase ? 'Contract 2 of 2 · Paint the late feed red' : summary);
   }
   const seconds = Math.ceil(shift.timeLeft - 1e-9);
-  $('#shift-time').textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+  writeText('#shift-time', `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
   shift.counts.forEach(({ delivered, target }, index) => {
-    const count = $('#count-' + index);
-    count.textContent = `${delivered} / ${target}`;
-    $('#track-' + index).style.width = Math.min(100, delivered / target * 100) + '%';
+    const count = '#count-' + index;
+    writeText(count, `${delivered} / ${target}`);
+    const track = $('#track-' + index);
+    const width = Math.min(100, delivered / target * 100) + '%';
+    if (track.style.width !== width) track.style.width = width;
   });
   const rejected = shift.rejected;
-  $('#rejected').textContent = 'Rejected: ' + rejected;
+  writeText('#rejected', 'Rejected: ' + rejected);
   const blocked = [...shift.engine.packages.values()].filter(pkg => pkg.isBlocked).length;
   const waiting = [...shift.engine.machines.values()].filter(unit => unit.state === 'WAITING_FOR_OUTPUT').length;
-  const intake = [...shift.engine.chuteBlockedMap.values()].some(Boolean);
-  $('#line-status').textContent = blocked || waiting || intake ? `Blocked: ${blocked + waiting} cargo${intake ? ' · intake waiting' : ''}` : 'Line clear';
+  const waitingIntakes = [...shift.engine.chutes.entries()].filter(([id]) => shift.engine.chuteBlockedMap.get(id));
+  const needsRoute = waitingIntakes.some(([, feed]) => {
+    const exit = getNeighborCoord(feed.coord, feed.direction);
+    return !tiles.has(key(exit.x, exit.y));
+  });
+  const floor = blocked + waiting;
+  const parts = [];
+  if (floor) parts.push(floor + ' on floor waiting');
+  if (waitingIntakes.length) parts.push(needsRoute ? 'No route · intake waiting' : 'Intake holding cargo');
+  writeText('#line-status', parts.join(' · ') || 'Line clear');
   const unit = shift.engine.machines.get(key(...selection));
-  if (unit) $('#inspect-tag').textContent = { IDLE:'Ready', PROCESSING:'Processing cargo', WAITING_FOR_OUTPUT:'Output blocked' }[unit.state];
+  if (unit) writeText('#inspect-tag', { IDLE:'Ready', PROCESSING:'Processing cargo', WAITING_FOR_OUTPUT:'Output blocked' }[unit.state]);
 }
 
 function retry() {
   shift.retry();
   $('#shift-result').hidden = true;
+  $('#goal-results').hidden = true;
   effects.length = 0;
   previousPositions.clear();
   refreshLayout();
@@ -492,6 +539,9 @@ function openLevel(index) {
   listenToShift();
   const number = String(index+1).padStart(2, '0');
   $('#level-badge').textContent = 'LEVEL ' + number;
+  $('#shift-kicker').textContent = index === 0 ? 'YOUR FIRST SHIFT' : 'CAMPAIGN SHIFT';
+  $('#contract-number').textContent = '№ ' + String(index+1).padStart(3,'0');
+  $('#help-summary').textContent = shift.level.brief + ' Shift limit: ' + shift.level.shiftDuration + ' seconds.';
   $('#level-title').textContent = shift.level.name;
   $('#title-period').hidden = shift.level.name.endsWith('!');
   $('.level-heading .eyebrow span').textContent = number + ' / THE SORTING FLOOR';
@@ -499,6 +549,7 @@ function openLevel(index) {
   $('#challenge-goal').textContent = 'Optional · ' + shift.level.challenge.label;
   $('#contract-phase').hidden = !shift.level.change;
   $('#shift-result').hidden = true;
+  $('#goal-results').hidden = true;
   $('#padded').checked = false;
   for (const button of document.querySelectorAll('[data-tool]')) {
     button.hidden = !['inspect','erase'].includes(button.dataset.tool) && !shift.level.tools.includes(button.dataset.tool);
@@ -523,9 +574,18 @@ function reportResult() {
   const result = $('#shift-result');
   result.hidden = false;
   if (shift.state === 'won') {
-    const win = recordWin(save, levelIndex, { time: shift.engine.simulationTime, pieces: shift.pieces, rejected: shift.rejected });
+    const performance = { time: shift.engine.simulationTime, pieces: shift.pieces, rejected: shift.rejected, padded: shift.paddedBelts };
+    const win = recordWin(save, levelIndex, performance);
+    const goals = [{name:'Accuracy', passed:shift.rejected === 0, detail:shift.rejected + ' rejected'}, ...goalResults(performance, shift.level.challenge)];
+    $('#goal-results').replaceChildren(...goals.map(goal => {
+      const row = document.createElement('li');
+      row.dataset.passed = String(goal.passed);
+      row.textContent = (goal.passed ? 'Met: ' : 'Missed: ') + goal.name + ' · ' + goal.detail;
+      return row;
+    }));
+    $('#goal-results').hidden = false;
     saveProgress();
-    result.textContent = '★'.repeat(win.stars) + '☆'.repeat(3-win.stars) + ' · ' + shift.engine.simulationTime.toFixed(2) + ' s · Score ' + win.score + ' · +' + win.payout + ' Bucks';
+    result.textContent = '★'.repeat(win.stars) + '☆'.repeat(3-win.stars) + ' · ' + shift.engine.simulationTime.toFixed(2) + ' s · Score ' + win.score + ' · +' + win.payout + ' Bucks' + (win.bestTime ? ' · New best time' : '') + (win.bestScore ? ' · New best score' : '');
     toast('Shift complete. ' + win.stars + ' of 3 stars.');
   } else {
     result.textContent = shift.level.change && shift.phase === 0 ? 'The first contract missed its deadline.' : 'Contract missed. Inspect the line and retry.';
@@ -564,3 +624,15 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+document.addEventListener('visibilitychange', () => {
+  previous = performance.now();
+  if (document.hidden && shift.state === 'running') {
+    shift.toggle();
+    syncControls();
+  }
+});
+reducedMotion.addEventListener('change', () => {
+  syncControls();
+  drawMotion();
+});

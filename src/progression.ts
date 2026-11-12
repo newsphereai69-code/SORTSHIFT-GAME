@@ -2,9 +2,9 @@ import { campaign, Challenge } from './campaign';
 
 export const saveKey = 'sortshift.campaign.v1';
 export const workshop = {
-  motor: { name: 'Conveyor motors', cost: 105, effect: 'Belts carry cargo 10% faster.' },
-  processor: { name: 'Processor tuning', cost: 120, effect: 'Sprayers and stampers take 15% less time.' },
-  capacity: { name: 'Spare belt rack', cost: 145, effect: 'Adds three belts on levels with a belt limit.' },
+  motor: { name: 'Conveyor motors', cost: 105, effect: 'Belt speed: 2.00 → 2.20 tiles/s.' },
+  processor: { name: 'Processor tuning', cost: 120, effect: 'Sprayer: 0.50 → 0.425 s. Stamper: 0.60 → 0.51 s. Slow sprayer: 1.10 → 0.935 s.' },
+  capacity: { name: 'Spare belt rack', cost: 145, effect: 'The Bottleneck: 12 → 15 belts. Master of Machinery: 16 → 19 belts.' },
 } as const;
 
 export type Upgrade = keyof typeof workshop;
@@ -18,7 +18,7 @@ export type Save = {
   settings: { sound: boolean; speed: 1 | 2; grid: boolean };
   records: Record<string, RecordEntry>;
 };
-type Result = { time: number; rejected: number; pieces: number };
+type Result = { time: number; rejected: number; pieces: number; padded?: number };
 
 const fresh = (): Save => ({
   version: 1, unlocked: 1, bucks: 0, upgrades: {motor:false, processor:false, capacity:false},
@@ -45,9 +45,14 @@ export function decodeSave(raw: string | null): Save {
       save.records[level.id] = {stars:record.stars, time:record.time, score:record.score};
     }
     save.unlocked = Math.min(campaign.length, Object.keys(save.records).length + 1);
-    if (finite(input.bucks, 0, 2000) && Number.isInteger(input.bucks)) save.bucks = input.bucks;
+    save.bucks = campaign.reduce((total, level, index) => {
+      const record = save.records[level.id];
+      return total + (record ? clearReward(index, record.stars) : 0);
+    }, 0);
     const upgrades = object(input.upgrades);
-    for (const key of Object.keys(workshop) as Upgrade[]) save.upgrades[key] = upgrades[key] === true;
+    for (const key of Object.keys(workshop) as Upgrade[]) {
+      if (upgrades[key] === true) purchase(save, key);
+    }
     const settings = object(input.settings);
     save.settings = {sound:settings.sound === true, speed:settings.speed === 2 ? 2 : 1, grid:settings.grid !== false};
     return save;
@@ -66,12 +71,28 @@ export function persist(save: Save): boolean {
   catch { return false; }
 }
 
-export function starsFor(result: Result, challenge: Challenge) {
-  const goal = (challenge.time === undefined || result.time <= challenge.time + 1e-9)
-    && (challenge.pieces === undefined || result.pieces <= challenge.pieces);
-  return 1 + Number(result.rejected === 0) + Number(goal);
+export function goalResults(result: Result, challenge: Challenge) {
+  const goals: { name: string; passed: boolean; detail: string }[] = [];
+  if (challenge.time !== undefined) goals.push({
+    name: 'Time', passed: result.time <= challenge.time + 1e-9, detail: result.time.toFixed(2) + ' / ' + challenge.time + ' s',
+  });
+  if (challenge.pieces !== undefined) goals.push({
+    name: 'Pieces', passed: result.pieces <= challenge.pieces, detail: result.pieces + ' / ' + challenge.pieces,
+  });
+  if (challenge.padded !== undefined) goals.push({
+    name: 'Padded belts', passed: result.padded !== undefined && result.padded <= challenge.padded,
+    detail: (result.padded ?? '—') + ' / ' + challenge.padded,
+  });
+  return goals;
 }
 
+export function starsFor(result: Result, challenge: Challenge) {
+  return 1 + Number(result.rejected === 0) + Number(goalResults(result, challenge).every(goal => goal.passed));
+}
+
+function clearReward(index: number, stars: number) {
+  return 35 + index * 5 + (stars - 1) * 20;
+}
 export function recordWin(save: Save, index: number, result: Result) {
   const level = campaign[index];
   if (!level || index >= save.unlocked || !finite(result.time, .01, level.shiftDuration + .01)
@@ -80,18 +101,18 @@ export function recordWin(save: Save, index: number, result: Result) {
   const stars = starsFor(result, level.challenge);
   const old = save.records[level.id];
   const score = stars * 1000 + Math.max(0, Math.round((level.shiftDuration - result.time) * 10)) + (64 - result.pieces);
-  const payout = (old ? 0 : 35 + index * 5) + Math.max(0, stars - Math.max(1, old?.stars ?? 1)) * 20;
+  const payout = old ? Math.max(0, clearReward(index, stars) - clearReward(index, old.stars)) : clearReward(index, stars);
   save.records[level.id] = {stars:Math.max(old?.stars ?? 0, stars), time:Math.min(old?.time ?? Infinity, result.time), score:Math.max(old?.score ?? 0, score)};
   save.unlocked = Math.min(campaign.length, Math.max(save.unlocked, index + 2));
   save.bucks += payout;
-  return {stars, payout, score};
+  return {stars, payout, score, bestTime: !!old && result.time < old.time - 1e-9, bestScore: !!old && score > old.score};
 }
 
 export function purchase(save: Save, key: string): boolean {
   if (!Object.hasOwn(workshop, key)) return false;
   const upgrade = key as Upgrade;
   const {cost} = workshop[upgrade];
-  if (save.upgrades[upgrade] || save.bucks < cost) return false;
+  if (save.upgrades[upgrade] || !Number.isInteger(save.bucks) || save.bucks < cost) return false;
   save.bucks -= cost;
   save.upgrades[upgrade] = true;
   return true;

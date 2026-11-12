@@ -3,7 +3,7 @@ import { ChuteSpawnEvent } from './core/simulation/SimulationEngine';
 import { Direction as D, GridCoord, PackageColor as C, PackageShape as S } from './core/types';
 
 export type Tool = 'belt' | 'sorter' | 'sprayer' | 'stamper';
-export type Challenge = { label: string; time?: number; pieces?: number };
+export type Challenge = { label: string; time?: number; pieces?: number; padded?: number };
 type Chute = LevelConfig['chute'];
 type Dock = LevelConfig['docks'][number];
 export interface CampaignLevel extends LevelConfig {
@@ -40,7 +40,7 @@ export const campaign: readonly CampaignLevel[] = [
   { ...first, name: 'First Day on the Line', tools: allTools, brief: 'Route the mixed intake to two docks. A sorter turns red cylinders to its right.',
     challenge: { label: 'Finish in 40 seconds', time: 40 } },
   level(2, {
-    name: 'Wrong Way!', brief: 'Take the crates north around the storage wall. Rotate each corner belt toward the next tile.',
+    name: 'Wrong Way!', brief: 'Choose either side of the storage wall. Rotate each corner belt toward the next tile.',
     shiftDuration: 24, chute: feed(1,5,D.EAST,wave(6,1.1,crate)),
     docks: [dock('a',6,2,crate,6)], obstacles: obstacles([3,3],[4,3],[5,3],[3,4],[4,4],[5,4]),
     tools: ['belt'], challenge: { label: 'Build with at most 7 pieces', pieces: 7 },
@@ -49,7 +49,7 @@ export const campaign: readonly CampaignLevel[] = [
     name: 'Color Factory', brief: 'The dock needs red boxes. Feed every brown box through a sprayer.',
     shiftDuration: 24, chute: feed(1,3,D.EAST,wave(8,1,crate)),
     docks: [dock('a',6,3,redCrate,8)], obstacles: obstacles([2,2],[3,2],[4,2],[5,2],[4,4]),
-    tools: ['belt','sprayer'], challenge: { label: 'Finish in 13 seconds', time: 13 },
+    tools: ['belt','sprayer'], challenge: { label: 'Finish in 13 seconds with at most 4 pieces', time: 13, pieces: 4 },
   }),
   level(4, {
     name: 'Shape Shifter', brief: 'Feed brown boxes down the service lane and stamp them into cylinders. Keep the original color.',
@@ -62,14 +62,14 @@ export const campaign: readonly CampaignLevel[] = [
     shiftDuration: 28, chute: feed(0,2,D.EAST,mixed(24,.28)),
     docks: [dock('a',7,2,crate,12),dock('b',6,6,drum,12)],
     obstacles: obstacles([0,4],[1,4],[3,3],[4,3],[5,3],[5,4],[5,5]),
-    tools: ['belt','sorter'], challenge: { label: 'Finish in 24 seconds', time: 24 },
+    tools: ['belt','sorter'], challenge: { label: 'Finish in 24 seconds with at most 13 pieces', time: 24, pieces: 13 },
   }),
   level(6, {
     name: 'The Bottleneck', brief: 'Merge two busy feeds into the paint line. One sprayer takes 1.1 seconds per box. Parallel sprayers can shorten the queues.',
     shiftDuration: 34, chute: feed(0,1,D.EAST,wave(7,.65,crate)),
     extraChutes: [feed(0,5,D.EAST,wave(7,.65,crate,.25))], processorSeconds: 1.1,
     docks: [dock('a',7,3,redCrate,14)], obstacles: obstacles([1,2],[1,4],[4,2],[4,4],[5,2],[5,4]),
-    tools: ['belt','sprayer'], challenge: { label: 'Finish in 19 seconds using parallel paint lanes', time: 19 },
+    tools: ['belt','sprayer'], beltLimit: 12, challenge: { label: 'Finish in 19 seconds. Try parallel paint lanes', time: 19 },
   }),
   level(7, {
     name: 'Double Trouble', brief: 'Paint the upper feed red and stamp the lower feed into brown cylinders. Keep the routes separate.',
@@ -83,7 +83,7 @@ export const campaign: readonly CampaignLevel[] = [
     name: 'Fragile Cargo', brief: 'A sharp turn on a bare belt breaks fragile cargo. Enable padded belts and pad each turning tile.',
     shiftDuration: 24, chute: feed(1,6,D.EAST,wave(8,.9,drum,0,true)),
     docks: [dock('a',1,1,drum,8)], obstacles: obstacles([1,2],[1,3],[1,4],[1,5],[2,3],[2,4]),
-    tools: ['belt'], fragile: true, challenge: { label: 'Build with at most 8 pieces', pieces: 8 },
+    tools: ['belt'], fragile: true, challenge: { label: 'Use at most 8 pieces and 2 padded belts', pieces: 8, padded: 2 },
   }),
   level(9, {
     name: 'Factory Shift', brief: 'Deliver six brown boxes before second 9. Then the same dock switches to red boxes. Paint the second feed before it joins the line.',

@@ -8,13 +8,15 @@ const url = process.env.SORTSHIFT_URL || 'http://127.0.0.1:4178/';
 const browser = await chromium.launch({ channel:'chrome', headless:true });
 const page = await browser.newPage({ viewport:{width:1440,height:1000} });
 const errors = [], clears = [], checks = [];
+const prefix = process.env.SORTSHIFT_CAPTURE_PREFIX || 'phase-d';
 page.on('pageerror', error => errors.push(error.message));
 page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
 page.on('response', response => { if (response.status() >= 400) errors.push(response.url()); });
 const $ = selector => page.locator(selector);
 const text = selector => $(selector).innerText();
+const screenshotsName = () => 'screenshots/' + prefix + '-browser-checks.json';
 const save = () => page.evaluate(() => JSON.parse(localStorage.getItem('sortshift.campaign.v1')));
-const screenshot = name => page.screenshot({path:`screenshots/phase-d-${name}.png`,fullPage:true});
+const screenshot = name => page.screenshot({path:`screenshots/${prefix}-${name}.png`,fullPage:true});
 const directions = ['↑','→','↓','←'];
 
 async function build(tiles) {
@@ -146,7 +148,7 @@ try {
   checks.push('Corrupt save recovered on reload; mobile roster fits without horizontal overflow');
   assert.deepEqual(errors,[]);
 } finally {
-  await writeFile('screenshots/phase-d-browser-checks.json',JSON.stringify({url,clears,checks,errors},null,2));
+  await writeFile(screenshotsName(),JSON.stringify({url,clears,checks,errors},null,2));
   await browser.close();
 }
 console.log(JSON.stringify({clears,checks},null,2));

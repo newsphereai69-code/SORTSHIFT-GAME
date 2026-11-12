@@ -1,0 +1,20 @@
+{
+  "url": "http://127.0.0.1:4178/",
+  "checks": [
+    "Four desktop viewports fit. Keyboard guide, undo/redo, pause, reduced motion and audio toggle passed.",
+    "Emulated phone touch input completed Level 1 from guide through rotation, placement, pause, resume, and both contracts.",
+    "Sampled real animation-frame intervals during active Level 10 cargo movement.",
+    "Rush Hour alternate cleared in time and explicitly missed only the footprint goal."
+  ],
+  "errors": [],
+  "performance": {
+    "browser": "157.0.8103.51",
+    "viewport": "1366×768",
+    "sampleMs": 2998.1,
+    "intervals": 105,
+    "medianMs": 33.3,
+    "p95Ms": 33.5,
+    "maxMs": 50,
+    "over33Ms": 13
+  }
+}

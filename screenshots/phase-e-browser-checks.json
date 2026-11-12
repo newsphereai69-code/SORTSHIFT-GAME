@@ -1,0 +1,73 @@
+{
+  "url": "http://127.0.0.1:4178/",
+  "clears": [
+    {
+      "level": 1,
+      "stars": 3,
+      "time": 37.16666666666584,
+      "score": 3280
+    },
+    {
+      "level": 2,
+      "stars": 3,
+      "time": 9.633333333333391,
+      "score": 3201
+    },
+    {
+      "level": 3,
+      "stars": 3,
+      "time": 12.066666666666846,
+      "score": 3179
+    },
+    {
+      "level": 4,
+      "stars": 3,
+      "time": 15.316666666667007,
+      "score": 3152
+    },
+    {
+      "level": 5,
+      "stars": 3,
+      "time": 23.183333333333298,
+      "score": 3099
+    },
+    {
+      "level": 6,
+      "stars": 3,
+      "time": 17.716666666666942,
+      "score": 3215
+    },
+    {
+      "level": 7,
+      "stars": 3,
+      "time": 14.483333333333633,
+      "score": 3145
+    },
+    {
+      "level": 8,
+      "stars": 3,
+      "time": 10.950000000000124,
+      "score": 3186
+    },
+    {
+      "level": 9,
+      "stars": 3,
+      "time": 21.06666666666675,
+      "score": 3101
+    },
+    {
+      "level": 10,
+      "stars": 3,
+      "time": 17.950000000000262,
+      "score": 3136
+    }
+  ],
+  "checks": [
+    "New save starts with one open shift and an empty wallet",
+    "All ten base-machinery clears awarded three stars; purchases and settings survived reload",
+    "Replayed a completed level with upgrades, improved the best time, and retried with layout intact",
+    "Eight fragile packages were rejected on an unpadded route",
+    "Corrupt save recovered on reload; mobile roster fits without horizontal overflow"
+  ],
+  "errors": []
+}

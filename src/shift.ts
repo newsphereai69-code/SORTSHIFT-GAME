@@ -57,6 +57,7 @@ export class Shift {
   get beltLimit() { return this.level.beltLimit === undefined ? undefined : this.level.beltLimit + (this.upgrades.capacity ? 3 : 0); }
   get belts() { return [...this.layout.values()].filter(piece => piece.type === 'belt').length; }
   get pieces() { return this.layout.size; }
+  get paddedBelts() { return [...this.layout.values()].filter(piece => piece.padded).length; }
   get rejected() { return [...this.engine.packages.values()].filter(pkg => pkg.state === 'REJECTED').length; }
 
   get counts() {
